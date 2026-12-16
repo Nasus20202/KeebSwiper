@@ -93,7 +93,7 @@ pub fn extract_specs(post: &PostText) -> Specs {
     );
     let board = stated(capture!(
         &text,
-        r"(?im)^[\s>*-]*(?:keyboard|board|kit)\s*[:=]\s*([^\n;,]{1,100})"
+        r"(?im)^[\t >*-]*(?:keyboard|board|kit)[\t ]*[:=][\t ]*([^\r\n;,]{1,100})"
     ));
     let layout = sized_layout(&text)
         .or_else(|| {
@@ -115,9 +115,9 @@ pub fn extract_specs(post: &PostText) -> Specs {
         });
     let switches = stated(capture!(
         &text,
-        r"(?im)^[\s>*-]*(?:switch(?:es)?|switch name)\s*[:=]\s*([^\n;,]{1,100})"
+        r"(?im)^[\t >*-]*(?:switch(?:es)?|switch name)[\t ]*[:=][\t ]*([^\r\n;,]{1,100})"
     ));
-    let typed = capture!(&text, r"(?im)^[\s>*-]*switch type\s*[:=]\s*([^\n;,]{1,100})")
+    let typed = capture!(&text, r"(?im)^[\t >*-]*switch type[\t ]*[:=][\t ]*([^\r\n;,]{1,100})")
         .or_else(|| capture!(&text, r"(?i)\b((?:(?:silent|linear|tactile|clicky|magnetic|electrocapacitive|electro[- ]capacitive|hall effect)\s+){1,3})switch(?:es)?\b"))
         .unwrap_or_default();
     let type_text =
@@ -152,7 +152,7 @@ pub fn extract_specs(post: &PostText) -> Specs {
     .collect();
     let keycaps = stated(capture!(
         &text,
-        r"(?im)^[\s>*-]*keycaps?\s*[:=]\s*([^\n;,]{1,100})"
+        r"(?im)^[\t >*-]*keycaps?[\t ]*[:=][\t ]*([^\r\n;,]{1,100})"
     ));
     let keycap_profile = capture!(&text, r"(?i)\b(?:keycap profile\s*[:=]\s*|profile\s+)(Cherry|OEM|DSA|XDA|SA|MT3|KAT|MDA|KAM)\b")
         .or_else(|| capture!(&text, r"(?i)\b(Cherry|OEM|DSA|XDA|SA|MT3|KAT|MDA|KAM)\s+(?:profile|(?:(?:PBT|ABS)\s+)?keycaps?)\b"))
@@ -170,16 +170,16 @@ pub fn extract_specs(post: &PostText) -> Specs {
         )
     })
     .map(canonical);
-    let plate = stated(capture!(&text, r"(?im)^[\s>*-]*plate\s*[:=]\s*([^\n;,]{1,100})"))
+    let plate = stated(capture!(&text, r"(?im)^[\t >*-]*plate[\t ]*[:=][\t ]*([^\r\n;,]{1,100})"))
         .or_else(|| capture!(&text, r"(?i)\b(alumini?um|aluminum|steel|stainless steel|brass|POM|FR4|polycarbonate|carbon fiber|PC)\s+plate\b").map(canonical));
     let case_material = capture!(&text, r"(?i)\bcase(?: material)?\s*[:=]\s*(aluminum|aluminium|polycarbonate|injection-molded plastic|ABS|wood)\b")
         .or_else(|| capture!(&text, r"(?i)\b(aluminum|aluminium|polycarbonate|injection-molded plastic|ABS|wood)\s+case\b"))
         .map(canonical)
-        .or_else(|| stated(capture!(&text, r"(?im)^[\s>*-]*case material\s*[:=]\s*([^\n;,]{1,100})")));
+        .or_else(|| stated(capture!(&text, r"(?im)^[\t >*-]*case material[\t ]*[:=][\t ]*([^\r\n;,]{1,100})")));
     let mount = capture!(&text, r"(?i)\b(gasket|tray|top|bottom|sandwich|o-ring|integrated plate|leaf spring)[- ]mount(?:ed)?\b")
         .map(canonical)
-        .or_else(|| stated(capture!(&text, r"(?im)^[\s>*-]*(?:mount|mounting)\s*[:=]\s*([^\n;,]{1,100})")).map(|v| canonical(&v)));
-    let stabilizers = stated(capture!(&text, r"(?im)^[\s>*-]*(?:stabilizers?|stabs)\s*[:=]\s*([^\n;,]{1,100})"))
+        .or_else(|| stated(capture!(&text, r"(?im)^[\t >*-]*(?:mount|mounting)[\t ]*[:=][\t ]*([^\r\n;,]{1,100})")).map(|v| canonical(&v)));
+    let stabilizers = stated(capture!(&text, r"(?im)^[\t >*-]*(?:stabilizers?|stabs)[\t ]*[:=][\t ]*([^\r\n;,]{1,100})"))
         .or_else(|| capture!(&text, r"(?i)\b(PCB screw-in|screw-in|PCB clip-in|clip-in|plate-mounted|Costar)\s+(?:stabilizers?|stabs)\b").map(canonical));
     let sound = capture!(&text, r"(?i)\b(thocky|clacky|creamy|marbly|quiet)\b").map(canonical);
     let price = capture!(&text, r"(?im)^[\t >*-]*(?:(?:build|board|keyboard|total)[\t ]+)?(?:price|cost|total)[\t ]*[:=][\t ]*(?:US)?\$[\t ]*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{2})?(?:$|[^\w.,])")
@@ -259,5 +259,17 @@ mod tests {
             ..PostText::default()
         };
         assert_eq!(extract_specs(&only_parts).price, None);
+    }
+
+    #[test]
+    fn blank_switch_fields_do_not_consume_the_next_line() {
+        let specs = extract_specs(&PostText {
+            selftext: "Switches:\r\nKeycaps: Cherry PBT\nSwitch type:\nPlate: Brass".into(),
+            ..PostText::default()
+        });
+        assert!(specs.switches.is_none());
+        assert!(specs.switch_types.is_empty());
+        assert_eq!(specs.keycap_profile.as_deref(), Some("Cherry"));
+        assert_eq!(specs.plate.as_deref(), Some("Brass"));
     }
 }
