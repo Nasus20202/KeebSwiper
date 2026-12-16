@@ -24,13 +24,24 @@ Install the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for
 
 ### Android
 
+Download `KeebSwiper-universal.apk` from [GitHub Releases](https://github.com/Nasus20202/KeebSwiper/releases). Open it on your Android device to install it; Android may ask you to allow installs from your browser or file manager.
+
+The Android release workflow runs on pushes to `main` and can also be started manually on `main`. It publishes the signed APK under `v<version>-<shortsha>`. For builds that can update an existing installation, configure these four repository Actions secrets:
+
+- `ANDROID_KEYSTORE_BASE64`: the release keystore file, base64-encoded.
+- `ANDROID_KEYSTORE_PASSWORD`: the keystore password.
+- `ANDROID_KEY_ALIAS`: the alias of the signing key in the keystore.
+- `ANDROID_KEY_PASSWORD`: the signing key password.
+
+If all four are unset, CI generates a new debug signing key for each build. Those APKs are still installable, but you may have to uninstall the previous version first, which clears its local profile. Keep the release keystore backed up and use the same key across releases.
+
 The Android Studio project is generated locally under `src-tauri/gen/android`; it is not checked in. Install JDK 17, the Android SDK (Platform 37.0), and an Android NDK, then set `JAVA_HOME`, `ANDROID_HOME`, and `NDK_HOME` as described in the [Tauri Android setup](https://v2.tauri.app/start/prerequisites/#android).
 
 ```sh
 rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
 npm run tauri -- android init --ci --skip-targets-install
 npm run tauri -- android dev
-npm run tauri -- android build
+npm run tauri -- android build --apk
 ```
 
 ### iOS
