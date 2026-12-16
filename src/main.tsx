@@ -6,7 +6,7 @@ import { matches, type Build, type Filters, type Profile, type Reaction } from '
 import { learn, loadEngine } from './engine/model'
 import type { Gesture } from './gestures'
 import { Detail, FilterPanel, Likes, ProfilePanel, Suggestions } from './Panels'
-import { addVote, readProfile, updateProfile, type LocalProfile } from './persistence'
+import { addVote, readProfile, updateProfile, type ProfileChange } from './persistence'
 import { fetchFeed, learnedQuery, mixBuilds, type Feed, type SourcesConfig } from './sources'
 import './styles.css'
 
@@ -41,12 +41,13 @@ function App() {
   const main = useRef<HTMLElement>(null)
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const currentProfile = useRef(profile)
-  const storageAvailable = useRef(true)
+  const pendingChanges = useRef<ProfileChange[]>([])
   const wheelDetails = useRef(0)
 
-  function changeProfile(change: (profile: LocalProfile) => LocalProfile) {
-    const result = updateProfile(currentProfile.current, change, storageAvailable.current ? undefined : null)
-    storageAvailable.current = result.persistent
+  function changeProfile(change: ProfileChange) {
+    const result = updateProfile(currentProfile.current, change, undefined, pendingChanges.current)
+    if (result.persistent) pendingChanges.current = []
+    else pendingChanges.current.push(change)
     currentProfile.current = result.profile
     setProfile(result.profile)
     setPersistent(result.persistent)

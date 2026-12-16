@@ -10,6 +10,7 @@ export interface LocalProfile {
   saved: Build[]
   deck: { active?: Build; seen: string[] }
 }
+export type ProfileChange = (profile: LocalProfile) => LocalProfile
 
 function restore(initial: LocalProfile, json: string): LocalProfile {
   const stored = JSON.parse(json) as Partial<LocalProfile>
@@ -43,15 +44,14 @@ export function writeProfile(profile: LocalProfile, storage?: Pick<Storage, 'set
   }
 }
 
-export function updateProfile(current: LocalProfile, change: (profile: LocalProfile) => LocalProfile,
-  storage?: Pick<Storage, 'getItem' | 'setItem'> | null) {
+export function updateProfile(current: LocalProfile, change: ProfileChange,
+  storage?: Pick<Storage, 'getItem' | 'setItem'>, pending: ProfileChange[] = []) {
   let target
   let latest = current
   try {
-    target = storage === null ? undefined : storage ?? globalThis.localStorage
-    if (!target) return { profile: change(current), persistent: false }
+    target = storage ?? globalThis.localStorage
     const json = target.getItem(STORAGE_KEY)
-    if (json) latest = restore(current, json)
+    if (json) latest = pending.reduce((profile, apply) => apply(profile), restore(current, json))
   } catch {
     target = undefined
   }

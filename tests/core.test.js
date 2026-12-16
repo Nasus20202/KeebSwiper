@@ -48,6 +48,28 @@ describe('the deck', () => {
     expect(readProfile(storage)).toMatchObject({ votes: [vote], autoSound: false })
   })
 
+  it('retries after a failed storage write without losing that swipe or another tab’s swipe', () => {
+    let value
+    let blocked = false
+    const storage = { getItem: () => value, setItem: (_, next) => {
+      if (blocked) throw new Error('Storage quota exceeded')
+      value = next
+    } }
+    const initial = readProfile(storage)
+    writeProfile(initial, storage)
+    blocked = true
+    const vote = { build: builds[0], reaction: 'like' }
+    const swipe = profile => ({ ...profile, votes: addVote(profile.votes, vote) })
+    const inMemory = updateProfile(initial, swipe, storage)
+    expect(inMemory.persistent).toBe(false)
+    blocked = false
+    const other = { build: builds[1], reaction: 'superLike' }
+    writeProfile({ ...initial, votes: [other] }, storage)
+    const retried = updateProfile(inMemory.profile, profile => ({ ...profile, autoSound: false }), storage, [swipe])
+    expect(retried.persistent).toBe(true)
+    expect(readProfile(storage)).toMatchObject({ votes: [other, vote], autoSound: false })
+  })
+
   it('gives each direction a distinct action and ignores taps', () => {
     expect(swipeGesture(85, 10)).toBe('like')
     expect(swipeGesture(-85, 10)).toBe('reject')
