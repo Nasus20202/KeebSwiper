@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowLeftRight, Film, Keyboard, Pause, Play } from 'lucide-react'
 import type { Build } from './domain'
 import { ExternalLink } from './ExternalLink'
-import { youtubeEmbedUrl, youtubePlayerEvent, youtubePlayerOrigin } from './youtubePlayer'
+import { subscribeToYouTubeErrors, youtubeEmbedUrl, youtubePlayerEvent, youtubePlayerOrigin } from './youtubePlayer'
 
 export function Media({
   build,
@@ -37,10 +37,17 @@ export function Media({
     const listen = () =>
       element.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 'keebswiper' }), youtubePlayerOrigin)
     const interval = window.setInterval(listen, 500)
+    let subscribed = false
     const receive = (message: MessageEvent) => {
-      const event = youtubePlayerEvent(message, element.contentWindow)
-      if (event) window.clearInterval(interval)
-      if (event === 'onError') setFailed(true)
+      const player = element.contentWindow
+      const event = youtubePlayerEvent(message, player)
+      if (event === 'onError') {
+        setFailed(true)
+      } else if (event && player && !subscribed) {
+        subscribeToYouTubeErrors(player)
+        subscribed = true
+        window.clearInterval(interval)
+      }
     }
     window.addEventListener('message', receive)
     listen()

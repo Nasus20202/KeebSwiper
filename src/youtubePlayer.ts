@@ -24,3 +24,10 @@ export function youtubePlayerEvent(message: MessageEvent, player: Window | null)
     return
   }
 }
+
+export function subscribeToYouTubeErrors(player: Window) {
+  player.postMessage(
+    JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onError'], id: 'keebswiper' }),
+    youtubePlayerOrigin,
+  )
+}

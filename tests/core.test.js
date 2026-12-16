@@ -21,7 +21,12 @@ import {
   parseYouTubeShorts,
   sourceIncludesBuild,
 } from '../src/sources'
-import { youtubeEmbedUrl, youtubePlayerEvent, youtubePlayerOrigin } from '../src/youtubePlayer'
+import {
+  subscribeToYouTubeErrors,
+  youtubeEmbedUrl,
+  youtubePlayerEvent,
+  youtubePlayerOrigin,
+} from '../src/youtubePlayer'
 
 vi.mock('@tauri-apps/api/core', { spy: true })
 
@@ -76,7 +81,12 @@ it('sets the document origin and accepts errors only from the YouTube frame', ()
   expect(url.searchParams.get('widget_referrer')).toBe('https://tauri.localhost')
   expect(url.searchParams.get('enablejsapi')).toBe('1')
   expect(new URL(youtubeEmbedUrl(embed, 'tauri://localhost')).searchParams.has('origin')).toBe(false)
-  const source = {}
+  const source = { postMessage: vi.fn() }
+  subscribeToYouTubeErrors(source)
+  expect(source.postMessage).toHaveBeenCalledWith(
+    JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onError'], id: 'keebswiper' }),
+    youtubePlayerOrigin,
+  )
   const message = { source, origin: youtubePlayerOrigin, data: JSON.stringify({ event: 'onError', info: 153 }) }
   expect(youtubePlayerEvent(message, source)).toBe('onError')
   expect(youtubePlayerEvent(message, {})).toBeUndefined()
