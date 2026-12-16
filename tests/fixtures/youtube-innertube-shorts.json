@@ -1,0 +1,28 @@
+{
+  "contents": {
+    "sectionListRenderer": {
+      "contents": [
+        {
+          "shortsLockupViewModel": {
+            "overlayMetadata": {
+              "primaryText": { "content": "Keyboard sound comparison" },
+              "secondRow": { "metadataParts": [{ "text": { "content": "2K views · 1y ago" } }] }
+            },
+            "thumbnailViewModel": {
+              "thumbnailViewModel": {
+                "image": { "sources": [{ "url": "https://i.ytimg.com/vi/abcdefghijk/oardefault.jpg" }] }
+              }
+            },
+            "onTap": { "innertubeCommand": { "reelWatchEndpoint": { "videoId": "abcdefghijk" } } }
+          }
+        },
+        { "videoRenderer": { "videoId": "12345678901", "title": { "simpleText": "Regular video" } } },
+        {
+          "continuationItemRenderer": {
+            "continuationEndpoint": { "continuationCommand": { "token": "fixture-page-2" } }
+          }
+        }
+      ]
+    }
+  }
+}

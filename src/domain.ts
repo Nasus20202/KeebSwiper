@@ -34,6 +34,8 @@ export interface Build {
   stabilizers?: string
   sound?: string
   media?: Media
+  duration?: string
+  views?: string
   board?: string
   databaseLinks?: { label: string; url: string }[]
   databaseDetails?: DatabaseDetails[]

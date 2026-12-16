@@ -20,6 +20,7 @@ import {
   learnedQuery,
   mixBuilds,
   pagingTarget,
+  parseInnerTubeShorts,
   parseRedditPosts,
   parseYouTubeShorts,
   sourceIncludesBuild,
@@ -482,6 +483,77 @@ describe('the deck', () => {
 })
 
 describe('configured sources', () => {
+  it('loads and paginates native InnerTube Shorts, preserving available metadata', async () => {
+    const fixture = readFileSync(new URL('./fixtures/youtube-innertube-shorts.json', import.meta.url), 'utf8')
+    const [short] = parseInnerTubeShorts(JSON.parse(fixture)).builds
+    expect(short).toMatchObject({
+      id: 'youtube:abcdefghijk',
+      name: 'Keyboard sound comparison',
+      views: '2K views',
+      media: { thumbnail: 'https://i.ytimg.com/vi/abcdefghijk/oardefault.jpg' },
+    })
+    expect(short.duration).toBeUndefined()
+    const continuation = {
+      onResponseReceivedCommands: [
+        {
+          appendContinuationItemsAction: {
+            continuationItems: [
+              {
+                videoRenderer: {
+                  videoId: 'zyxwvutsrqp',
+                  title: { runs: [{ text: 'A second Short' }] },
+                  lengthText: { simpleText: '0:45' },
+                  viewCountText: { simpleText: '123 views' },
+                  navigationEndpoint: { reelWatchEndpoint: { videoId: 'zyxwvutsrqp' } },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    }
+    const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
+    const invoke = vi
+      .spyOn(tauri, 'invoke')
+      .mockResolvedValueOnce(fixture)
+      .mockResolvedValueOnce(JSON.stringify(continuation))
+    try {
+      const config = defaultSources()
+      config.Reddit.enabled = false
+      const feed = await fetchFeed(config, new AbortController().signal, 'keyboard sounds')
+      expect(feed.builds.map((build) => build.id)).toEqual(['youtube:abcdefghijk'])
+      const page = await feed.more()
+      expect(page.builds).toMatchObject([{ id: 'youtube:zyxwvutsrqp', duration: '0:45', views: '123 views' }])
+      expect(page.more).toBeUndefined()
+      expect(invoke.mock.calls).toEqual([
+        ['youtube_shorts_search', { query: 'keyboard sounds', continuation: undefined }],
+        ['youtube_shorts_search', { query: 'keyboard sounds', continuation: 'fixture-page-2' }],
+      ])
+    } finally {
+      native.mockRestore()
+      invoke.mockRestore()
+    }
+  })
+
+  it('falls back to public-page search when native InnerTube is unavailable', async () => {
+    const fixture = readFileSync(new URL('./fixtures/youtube-innertube-shorts.json', import.meta.url), 'utf8')
+    const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
+    const invoke = vi
+      .spyOn(tauri, 'invoke')
+      .mockRejectedValueOnce(new Error('HTTP 503'))
+      .mockResolvedValueOnce('<script>var ytInitialData = ' + fixture + ';</script>')
+    try {
+      const config = defaultSources()
+      config.Reddit.enabled = false
+      const feed = await fetchFeed(config, new AbortController().signal, 'keyboard sounds')
+      expect(feed.builds.map((build) => build.id)).toEqual(['youtube:abcdefghijk'])
+      expect(invoke.mock.calls.map(([command]) => command)).toEqual(['youtube_shorts_search', 'source_request'])
+    } finally {
+      native.mockRestore()
+      invoke.mockRestore()
+    }
+  })
+
   it('keeps posts and restored cards from an aggregate Reddit feed', () => {
     for (const aggregate of ['all', 'popular']) {
       const sources = defaultSources()
@@ -810,6 +882,7 @@ describe('configured sources', () => {
       config.youtubeKey = 'test'
       const result = await fetchFeed(config, new AbortController().signal)
       expect(result.builds.map((build) => build.name)).toEqual(['Channel Short', 'API result'])
+      expect(invoke.mock.calls.some(([command]) => command === 'youtube_shorts_search')).toBe(false)
       expect(invoke.mock.calls.some(([, { url }]) => url.includes('/feeds/videos.xml'))).toBe(true)
       expect(result.more).toBeTypeOf('function')
     } finally {

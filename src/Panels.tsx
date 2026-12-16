@@ -123,6 +123,9 @@ export function Detail({
           {build.price !== undefined && <span className="chip">~{money(build.price)}</span>}
         </div>
         <ExternalLink href={build.url}>{build.credit}</ExternalLink>
+        {(build.duration || build.views) && (
+          <p className="muted">{[build.duration, build.views].filter(Boolean).join(' · ')}</p>
+        )}
         {catalogRating && (
           <div className="button-row">
             <button
