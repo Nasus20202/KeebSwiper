@@ -251,7 +251,7 @@ export function catalogEnricher(items: CatalogItem[]) {
       )
       return longest.length === 1 ? unambiguous(index.get(longest[0])) : []
     }
-    const title = build.name.split(/\b(?:upgraded from|switched from|coming from|replacing)\b/i)[0]
+    const title = build.name.split(/\b(?:from|replaced|replacing)\s+my\s+old\s+/i)[0]
     const board = build.board ? unambiguous(boards.get(normalize(build.board))) : fromText(title, boards)
     const names = build.switches?.split(/[|;,]/) ?? []
     const part =

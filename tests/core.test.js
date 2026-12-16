@@ -131,6 +131,9 @@ it('correlates keyboards and switches from public listings and sanitized KeyLabD
   expect(enrich(incidental)).toBe(incidental)
   const titleMention = { ...builds[0], name: 'I upgraded from my old Keychron Q1 HE' }
   expect(enrich(titleMention)).toBe(titleMention)
+  expect(enrich({ ...builds[0], name: 'I replaced my old Keychron Q1 HE' }).board).toBeUndefined()
+  expect(enrich({ ...builds[0], name: 'Replacing the switches in my Class60 V2' }).board).toBe('Class60 V2')
+  expect(enrich({ ...builds[0], name: 'Replacing the keycaps on my Class60 V2' }).board).toBe('Class60 V2')
   expect(enrich({ ...incidental, board: 'Keychron Q1 HE' }).caseMaterial).toBe('Aluminum')
   expect(discoveryNames(catalog, [{ id: keyboardb[0].id, score: 0.7, reasons: ['Layout · 75%'] }], () => 0)).toEqual([
     'Keychron Q1 HE',
