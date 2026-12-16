@@ -171,11 +171,15 @@ fn labeled_fields(text: &str, title: bool) -> Vec<(String, &str)> {
     let mut fields = Vec::new();
     while let Some(label) = labels.next() {
         let start = label.get(0).unwrap().end();
-        let end = labels
-            .peek()
-            .map_or(text.len(), |next| next.get(0).unwrap().start());
-        let value = text[start..end]
-            .split(['\r', '\n', '|', ';', ','])
+        let next = labels.peek().map(|next| next.get(0).unwrap().start());
+        let clause = &text[start..next.unwrap_or(text.len())];
+        let clause = if next.is_some() {
+            clause.trim_end().trim_end_matches(['|', ';'])
+        } else {
+            clause
+        };
+        let value = clause
+            .split(['\r', '\n', ','])
             .next()
             .unwrap_or_default()
             .trim();
@@ -325,6 +329,23 @@ pub fn extract_specs(post: &PostText) -> Specs {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn keeps_inline_lists_until_the_next_spec_label() {
+        for separator in [" | ", "; "] {
+            let specs = extract_specs(&PostText {
+                selftext: format!("Switch type: Linear{separator}Silent{separator}Plate: FR4"),
+                ..Default::default()
+            });
+            assert_eq!(specs.switch_types, ["Linear", "Silent"]);
+            assert_eq!(specs.plate.as_deref(), Some("FR4"));
+        }
+        let specs = extract_specs(&PostText {
+            selftext: "Switch type: Linear | Silent".into(),
+            ..Default::default()
+        });
+        assert_eq!(specs.switch_types, ["Linear", "Silent"]);
+    }
+
     #[test]
     fn prefers_explicit_body_and_flair_over_title_labels() {
         let mut post = PostText {
