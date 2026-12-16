@@ -812,11 +812,120 @@ describe('configured sources', () => {
     try {
       const config = defaultSources()
       config.Reddit.input = 'CustomKeyboards'
+      config.redditMirrors = ''
       config['YouTube Shorts'].enabled = false
       const feed = await fetchFeed(config, new AbortController().signal)
       expect(invoke).toHaveBeenCalledTimes(1)
       expect(feed.redditAttempts).toEqual(['www.reddit.com/r/CustomKeyboards/hot.json (HTTP 429)'])
     } finally {
+      invoke.mockRestore()
+      native.mockRestore()
+    }
+  })
+
+  it('tries mirror RSS after direct Reddit rate-limits without using another direct endpoint', async () => {
+    const body = readFileSync(new URL('./fixtures/redlib-hot-feed.xml', import.meta.url), 'utf8')
+    const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
+    const invoke = vi
+      .spyOn(tauri, 'invoke')
+      .mockRejectedValueOnce('HTTP 429')
+      .mockResolvedValueOnce({ status: 200, body })
+    vi.stubGlobal('DOMParser', DOMParser)
+    try {
+      const config = defaultSources()
+      config.Reddit.input = 'MechanicalKeyboards'
+      config['YouTube Shorts'].enabled = false
+      const feed = await fetchFeed(config, new AbortController().signal)
+      expect(invoke).toHaveBeenCalledTimes(2)
+      expect(invoke).toHaveBeenNthCalledWith(2, 'reddit_mirror_request', {
+        host: 'redlib.hbubli.cc',
+        mirrorHosts: ['redlib.hbubli.cc', 'redlib.reallyaweso.me', 'redlib.utilibre.org'],
+        subreddit: 'MechanicalKeyboards',
+        rss: true,
+      })
+      expect(feed.redditAttempts).toEqual([
+        'www.reddit.com/r/MechanicalKeyboards/hot.json (HTTP 429)',
+        'redlib.hbubli.cc/r/MechanicalKeyboards/hot.rss (HTTP 200)',
+      ])
+      expect(feed.builds).toMatchObject([
+        {
+          id: 'reddit:fixturephoto',
+          url: 'https://www.reddit.com/r/MechanicalKeyboards/comments/fixturephoto/fixture_board/',
+          media: { type: 'image', url: 'https://i.redd.it/fixture-board.jpeg' },
+          board: 'Keychron Q1 HE',
+          keycaps: 'GMK Dots',
+        },
+        {
+          id: 'reddit:fixturepreview',
+          media: { type: 'image', url: 'https://preview.redd.it/fixture-preview.jpeg?width=640&format=pjpg' },
+        },
+      ])
+      expect(feed.more).toBeUndefined()
+    } finally {
+      vi.unstubAllGlobals()
+      invoke.mockRestore()
+      native.mockRestore()
+    }
+  })
+
+  it('tries RSS then HTML per configured mirror after direct Reddit fails', async () => {
+    const body = readFileSync(new URL('./fixtures/redlib-hot-listing.html', import.meta.url), 'utf8')
+    const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
+    const invoke = vi
+      .spyOn(tauri, 'invoke')
+      .mockRejectedValueOnce('HTTP 403')
+      .mockRejectedValueOnce('HTTP 302')
+      .mockRejectedValueOnce('HTTP 404')
+      .mockRejectedValueOnce('HTTP 404')
+      .mockRejectedValueOnce('HTTP 403')
+      .mockRejectedValueOnce('HTTP 404')
+      .mockResolvedValueOnce({ status: 200, body })
+    vi.stubGlobal('document', {
+      createElement: () => ({
+        set innerHTML(value) {
+          this.content = new DOMParser({ onError: () => {} }).parseFromString(value, 'text/html')
+        },
+      }),
+    })
+    try {
+      const config = defaultSources()
+      config.Reddit.input = 'MechanicalKeyboards'
+      config.redditMirrors = 'mirror.example, https://ignored.example/path, redlib.utilibre.org'
+      config['YouTube Shorts'].enabled = false
+      const feed = await fetchFeed(config, new AbortController().signal, 'switch test')
+      expect(feed.redditAttempts).toEqual([
+        'www.reddit.com/r/MechanicalKeyboards/search.json (HTTP 403)',
+        'old.reddit.com/r/MechanicalKeyboards/search.json (HTTP 302)',
+        'www.reddit.com/r/MechanicalKeyboards/search/.rss (HTTP 404)',
+        'mirror.example/r/MechanicalKeyboards/hot.rss (HTTP 404)',
+        'mirror.example/r/MechanicalKeyboards/hot (HTTP 403)',
+        'redlib.utilibre.org/r/MechanicalKeyboards/hot.rss (HTTP 404)',
+        'redlib.utilibre.org/r/MechanicalKeyboards/hot (HTTP 200)',
+      ])
+      expect(invoke.mock.calls.slice(3).every(([, input]) => !('bearer' in input))).toBe(true)
+      expect(feed.builds).toMatchObject([
+        {
+          id: 'reddit:fixturegallery',
+          name: 'Fixture gallery preview',
+          media: { type: 'image', url: 'https://preview.redd.it/fixture-gallery.jpeg?width=140&height=140' },
+        },
+        {
+          id: 'reddit:fixtureclip',
+          board: 'Keychron Q1 HE',
+          switches: 'Oil King',
+          media: {
+            type: 'video',
+            url: 'https://v.redd.it/fixturevideo/CMAF/480.mp4',
+            hls: 'https://v.redd.it/fixturevideo/HLSPlaylist.m3u8',
+          },
+        },
+        {
+          id: 'reddit:fixturecdn',
+          media: { type: 'image', url: 'https://i.redd.it/fixture-cdn.jpg' },
+        },
+      ])
+    } finally {
+      vi.unstubAllGlobals()
       invoke.mockRestore()
       native.mockRestore()
     }

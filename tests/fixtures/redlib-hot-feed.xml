@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>MechanicalKeyboards</title>
+    <item>
+      <title>Fixture board with Dots</title>
+      <link>https://redlib.hbubli.cc/r/MechanicalKeyboards/comments/fixturephoto/fixture_board/</link>
+      <description><![CDATA[<p>Board: Keychron Q1 HE</p><p>Keycaps: GMK Dots</p>]]></description>
+      <enclosure url="https://redlib.hbubli.cc/img/fixture-board.jpeg" length="0" type="image/jpeg" />
+    </item>
+    <item>
+      <title>Fixture build preview</title>
+      <link>https://redlib.hbubli.cc/r/MechanicalKeyboards/comments/fixturepreview/fixture_preview/</link>
+      <enclosure url="https://redlib.hbubli.cc/preview/pre/fixture-preview.jpeg?width=640&amp;format=pjpg" length="0" type="image/jpeg" />
+    </item>
+    <item>
+      <title>Unconfigured host</title>
+      <link>https://unconfigured.example/r/MechanicalKeyboards/comments/fixturebad/</link>
+    </item>
+  </channel>
+</rss>

@@ -22,14 +22,33 @@ The native app SHALL accept an optional approved installed-app client ID. When c
 
 ### Requirement: Public fallbacks and source status
 
-Native Reddit discovery SHALL try public `www.reddit.com` JSON, old Reddit JSON, then the applicable RSS/Atom feed when not paging an existing JSON listing. The web build SHALL use the public JSON listing. Sources SHALL show the endpoints attempted and their HTTP or request status.
+Native Reddit discovery SHALL try public `www.reddit.com` JSON, old Reddit JSON, then the applicable RSS/Atom feed when not paging an existing JSON listing. The web build SHALL use the public JSON listing. Sources SHALL show the endpoints attempted and their HTTP or request status, including mirror attempts.
 
 #### Scenario: Reddit rate-limits a listing
 
-- **WHEN** a listing endpoint responds with HTTP 429
-- **THEN** the app does not try another fallback for that listing and reports the attempt in Sources.
+- **WHEN** a direct Reddit listing endpoint responds with HTTP 429
+- **THEN** the app stops trying direct Reddit endpoints for that listing, reports the attempt in Sources, and still tries the separately hosted mirror chain in the native app.
 
 #### Scenario: Discover media from a feed
 
 - **WHEN** a feed supplies image, gallery, or video preview links
 - **THEN** the app uses supported media links and preserves spec line breaks in the extracted post text.
+
+### Requirement: Keyless native Reddit mirrors
+
+When direct Reddit discovery fails for any reason, the native app SHALL try configured mirror hosts in order without sending Reddit credentials. For each host it SHALL try the subreddit hot RSS feed first, then the hot HTML listing if the feed does not supply usable posts. The default list SHALL be `redlib.hbubli.cc`, `redlib.reallyaweso.me`, and `redlib.utilibre.org`, editable in Profile → Sources.
+
+#### Scenario: No mirror RSS is available
+
+- **WHEN** a configured mirror does not serve usable RSS but its HTML listing contains posts
+- **THEN** the app uses posts from the HTML listing and reports both attempts in Sources.
+
+#### Scenario: A mirror rate-limits a listing
+
+- **WHEN** a mirror responds with HTTP 429
+- **THEN** the app reports the attempt and moves to the next configured mirror without retrying that host.
+
+#### Scenario: Mirror media
+
+- **WHEN** a mirror listing supplies supported Reddit image or video references
+- **THEN** the app retains supported media and links each post to its canonical Reddit permalink.
