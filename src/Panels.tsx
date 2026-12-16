@@ -1,3 +1,4 @@
+import { isTauri } from '@tauri-apps/api/core'
 import { useState } from 'react'
 import { Heart, Keyboard, Sparkles, Star, UserRound } from 'lucide-react'
 import {
@@ -227,7 +228,7 @@ function SourcesPanel({
               {source === 'YouTube Shorts' && (
                 <>
                   <label>
-                    YouTube Data API key (optional)
+                    YouTube Data API key ({isTauri() ? 'optional' : 'required in browser'})
                     <input
                       type="password"
                       autoComplete="off"
@@ -321,6 +322,8 @@ export function Suggestions({
   search,
   searching,
   searchNotes,
+  sourcesUnavailable,
+  openSources,
 }: {
   model?: Profile
   modelError: boolean
@@ -334,6 +337,8 @@ export function Suggestions({
   search: (value: string) => void
   searching: boolean
   searchNotes: Feed['notes']
+  sourcesUnavailable?: boolean
+  openSources: () => void
 }) {
   const [draft, setDraft] = useState(query)
   const results =
@@ -399,12 +404,23 @@ export function Suggestions({
       ) : !model ? (
         <p role="status">Loading local model…</p>
       ) : (
-        results.length === 0 && (
+        results.length === 0 &&
+        !searching &&
+        (sourcesUnavailable ? (
+          <Empty
+            title={query || learned ? 'Search couldn’t run' : 'No builds could be loaded'}
+            note="The enabled sources are unavailable. Check your source settings and try again."
+          >
+            <button className="button primary" onClick={openSources}>
+              Open sources
+            </button>
+          </Empty>
+        ) : (
           <Empty
             title="No matching builds"
             note="Try a different search, widen your filters, or check Profile → Sources."
           />
-        )
+        ))
       )}
       <div className="suggestions">
         {results.map(({ build, rec }, i) => (

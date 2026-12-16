@@ -19,7 +19,12 @@ export const defaultSources = (): SourcesConfig => ({
   redditClientId: '',
 })
 
-export type Feed = { builds: Build[]; notes: Partial<Record<SocialSource, string>>; more?: () => Promise<Feed> }
+export type Feed = {
+  builds: Build[]
+  notes: Partial<Record<SocialSource, string>>
+  unavailable?: boolean
+  more?: () => Promise<Feed>
+}
 const splitEntries = (raw: string) => [...new Set(raw.split(/[,\s]+/).filter(Boolean))]
 const subredditNames = (input: string) =>
   splitEntries(input)
@@ -224,7 +229,7 @@ const failure = (error: unknown) => {
   const message = typeof error === 'string' ? error : error instanceof Error ? error.message : ''
   return /^HTTP \d{3}$/.test(message) ? ' (' + message + ')' : ''
 }
-type SourceResult = { builds: Build[]; note: string; cursors?: Record<string, string> }
+type SourceResult = { builds: Build[]; note: string; unavailable?: boolean; cursors?: Record<string, string> }
 
 let oauth: { id: string; expires: number; token: Promise<string> } | undefined
 function redditToken(id: string) {
@@ -253,7 +258,7 @@ async function reddit(
   cursors?: Record<string, string>,
 ): Promise<SourceResult> {
   const names = subredditNames(config.Reddit.input).filter((name) => !cursors || Object.hasOwn(cursors, name))
-  if (!names.length) return { builds: [], note: 'Reddit: Enter a subreddit name in Sources.' }
+  if (!names.length) return { builds: [], note: 'Reddit: Enter a subreddit name in Sources.', unavailable: true }
   const clientId = config.redditClientId.trim()
   let token: string | undefined
   let oauthNote = ''
@@ -296,7 +301,12 @@ async function reddit(
     : builds.length
       ? builds.length + ' Reddit posts loaded.'
       : 'Reddit: No matching posts were found.'
-  return { builds, note: (builds.length ? oauthNote : '') + note, cursors: next }
+  return {
+    builds,
+    note: (builds.length ? oauthNote : '') + note,
+    unavailable: errors.length === results.length,
+    cursors: next,
+  }
 }
 
 async function youtubeChannel(channel: string, signal: AbortSignal) {
@@ -342,6 +352,7 @@ async function youtube(
   const channelResults = Promise.allSettled(tasks)
   let search: SourceResult | undefined
   let note = ''
+  let apiSucceeded = false
   if (key && phrase) {
     try {
       const result = await json(
@@ -359,6 +370,7 @@ async function youtube(
         signal,
       )
       const builds = parseYouTubeSearch(result)
+      apiSucceeded = true
       const page = (result as { nextPageToken?: string } | null)?.nextPageToken
       if (builds.length)
         search = {
@@ -371,11 +383,13 @@ async function youtube(
       note = 'YouTube: The API is unavailable. Check your key or quota.'
     }
   }
-  if (cursors) return search ?? { builds: [], note: note || 'No additional YouTube results.' }
+  if (cursors)
+    return search ?? { builds: [], note: note || 'No additional YouTube results.', unavailable: !apiSucceeded }
   if (!native)
     return (
       search ?? {
         builds: [],
+        unavailable: !apiSucceeded,
         note: !key
           ? 'YouTube: Add an API key in Sources to use it in this browser, or use the desktop or mobile app.'
           : note || 'YouTube: Enter a search phrase in Sources.',
@@ -400,6 +414,7 @@ async function youtube(
   const allBuilds = mixBuilds(builds, search?.builds ?? [])
   return {
     builds: allBuilds,
+    unavailable: !apiSucceeded && errors.length === results.length,
     cursors: search?.cursors,
     note: allBuilds.length
       ? (search?.note ?? builds.length + ' YouTube Shorts loaded.')
@@ -462,7 +477,7 @@ export async function fetchFeed(
           ? await reddit(config, query, signal, cursors?.[source])
           : await youtube(config, query, signal, cursors?.[source])
       } catch {
-        return { builds: [], note: source + ': Could not load posts. Try again later.' }
+        return { builds: [], note: source + ': Could not load posts. Try again later.', unavailable: true }
       }
     }),
   )
@@ -475,6 +490,7 @@ export async function fetchFeed(
   return {
     builds: mixBuilds(...results.map((result) => result.builds)),
     notes,
+    unavailable: results.length > 0 && results.every((result) => result.unavailable),
     more: Object.keys(next).length ? () => fetchFeed(config, signal, query, next) : undefined,
   }
 }

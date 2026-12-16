@@ -216,6 +216,7 @@ function App() {
         applyPage((previous) =>
           previous.more === nextPage
             ? {
+                ...previous,
                 builds: [...new Map([...previous.builds, ...next.builds].map((build) => [build.id, build])).values()],
                 notes: { ...previous.notes, ...next.notes },
                 more: next.more,
@@ -362,8 +363,10 @@ function App() {
               setManualQuery(value)
               setRefresh((count) => count + 1)
             }}
-            searching={searchLoading || (paging && target === 'search')}
+            searching={query ? searchLoading || (paging && target === 'search') : loading}
             searchNotes={searchFeed.notes}
+            sourcesUnavailable={query ? searchFeed.unavailable : feed.unavailable}
+            openSources={() => select('Profile')}
             save={(build) =>
               changeProfile((previous) => ({
                 ...previous,

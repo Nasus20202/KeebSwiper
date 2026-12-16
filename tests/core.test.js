@@ -8,7 +8,7 @@ import { defaultFilters, matches } from '../src/domain'
 import { initSync } from '../src/engine/generated/keeb_engine.js'
 import { learn } from '../src/engine/model'
 import { swipeGesture } from '../src/gestures'
-import { Suggestions } from '../src/Panels'
+import { ProfilePanel, Suggestions } from '../src/Panels'
 import { addVote, readProfile, undoVote, updateProfile, writeProfile } from '../src/persistence'
 import {
   defaultSources,
@@ -64,6 +64,58 @@ it('places the labeled search input and submit button in the same row', () => {
     /<div class="keyboard-search-row"><input[^>]+id="keyboard-search"[^>]+><button[^>]+type="submit">Search<\/button><\/div>/,
   )
   expect(html).toContain('Clear search')
+})
+
+it.each([
+  ['every provider is unavailable', { ok: false, status: 403 }, true],
+  ['Reddit responds without matches', { ok: true, text: () => JSON.stringify(listing([])) }, false],
+])('distinguishes Suggestions search outcomes when %s', async (_scenario, response, unavailable) => {
+  const fetch = vi.fn().mockResolvedValue(response)
+  vi.stubGlobal('fetch', fetch)
+  try {
+    const query = 'keyboard'
+    const feed = await fetchFeed(defaultSources(), new AbortController().signal, query)
+    expect(fetch.mock.calls[0][0].pathname).toMatch(/\/search\.json$/)
+    expect(feed.notes['YouTube Shorts']).toContain('Add an API key')
+    expect(feed.builds).toEqual([])
+    expect(feed.unavailable).toBe(unavailable)
+    const html = renderToStaticMarkup(
+      createElement(Suggestions, {
+        model: { recommendations: [], affinities: [] },
+        available: feed.builds,
+        saved: [],
+        query,
+        searchNotes: feed.notes,
+        sourcesUnavailable: feed.unavailable,
+        openSources: vi.fn(),
+      }),
+    )
+    if (unavailable) {
+      expect(html).toContain('<h2>Search couldn’t run</h2>')
+      expect(html).toContain('<button class="button primary">Open sources</button>')
+      expect(html).not.toContain('No matching builds')
+    } else {
+      expect(html).toContain('<h2>No matching builds</h2>')
+      expect(html).not.toContain('Open sources')
+    }
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([
+  [false, 'required in browser'],
+  [true, 'optional'],
+])('labels the YouTube key correctly when isTauri is %s', (native, requirement) => {
+  const platform = vi.spyOn(tauri, 'isTauri').mockReturnValue(native)
+  try {
+    const html = renderToStaticMarkup(
+      createElement(ProfilePanel, { votes: [], sourceSettings: defaultSources(), notes: {}, loading: false }),
+    )
+    expect(html).toContain('YouTube Data API key (' + requirement + ')')
+  } finally {
+    platform.mockRestore()
+  }
 })
 
 beforeAll(() => {
