@@ -146,6 +146,15 @@ fn build_price(text: &str) -> Option<u32> {
         })
 }
 
+const SWITCH_NAMES: &[&str] = &[
+    "switch",
+    "switches",
+    "switch name",
+    "switches name",
+    "switch used",
+    "switches used",
+];
+
 fn labeled_fields(text: &str, title: bool) -> Vec<(String, &str)> {
     static LABEL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
@@ -178,7 +187,8 @@ fn labeled_fields(text: &str, title: bool) -> Vec<(String, &str)> {
             .next()
             .unwrap_or_default()
             .trim();
-        let value = if label == "switch type" {
+        let list = label == "switch type" || SWITCH_NAMES.contains(&label.as_str());
+        let value = if list {
             if next.is_some() {
                 clause.trim_end_matches(['|', ';', ',']).trim_end()
             } else {
@@ -191,7 +201,7 @@ fn labeled_fields(text: &str, title: bool) -> Vec<(String, &str)> {
                 .unwrap_or_default()
                 .trim()
         };
-        if is_stated(value) && value.chars().count() <= 100 {
+        if is_stated(value) && (list || value.chars().count() <= 100) {
             fields.push((label, value));
         }
     }
@@ -246,14 +256,7 @@ pub fn extract_specs(post: &PostText) -> Specs {
             "full size" | "full-size" => "Full-size".into(),
             _ => canonical(&v.replace(' ', "")),
         });
-    let switches = stated(field(&[
-        "switch",
-        "switches",
-        "switch name",
-        "switches name",
-        "switch used",
-        "switches used",
-    ]));
+    let switches = stated(field(SWITCH_NAMES));
     let typed = field(&["switch type"])
         .or_else(|| capture!(&text, r"(?i)\b((?:(?:silent|linear|tactile|clicky|magnetic|electrocapacitive|electro[- ]capacitive|hall effect)\s+){1,3})switch(?:es)?\b"))
         .unwrap_or_default();
@@ -337,6 +340,20 @@ pub fn extract_specs(post: &PostText) -> Specs {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn preserves_switch_names_and_infers_types_across_the_list() {
+        let specs = extract_specs(&PostText {
+            selftext: "Switches: Oil King (Linear) | Boba U4T (Tactile) | Plate: FR4".into(),
+            ..Default::default()
+        });
+        assert_eq!(
+            specs.switches.as_deref(),
+            Some("Oil King (Linear) | Boba U4T (Tactile)")
+        );
+        assert_eq!(specs.switch_types, ["Linear", "Tactile"]);
+        assert_eq!(specs.plate.as_deref(), Some("FR4"));
+    }
+
     #[test]
     fn stops_scalar_specs_at_unlabeled_clauses() {
         let specs = extract_specs(&PostText {
