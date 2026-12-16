@@ -9,25 +9,48 @@ import { learn } from '../src/engine/model'
 import { swipeGesture } from '../src/gestures'
 import { Suggestions } from '../src/Panels'
 import { addVote, readProfile, undoVote, updateProfile, writeProfile } from '../src/persistence'
-import { defaultSources, fetchFeed, learnedQuery, pagingTarget, parseRedditPosts, parseYouTubeShorts, sourceIncludesBuild } from '../src/sources'
+import {
+  defaultSources,
+  fetchFeed,
+  learnedQuery,
+  pagingTarget,
+  parseRedditPosts,
+  parseYouTubeShorts,
+  sourceIncludesBuild,
+} from '../src/sources'
 
 vi.mock('@tauri-apps/api/core', { spy: true })
 
 const builds = [
-  { id: 'one', name: '75% board', source: 'Reddit', layout: '75%', price: 120, sound: 'Thocky',
-    url: 'https://www.reddit.com/r/CustomKeyboards/comments/one/' },
+  {
+    id: 'one',
+    name: '75% board',
+    source: 'Reddit',
+    layout: '75%',
+    price: 120,
+    sound: 'Thocky',
+    url: 'https://www.reddit.com/r/CustomKeyboards/comments/one/',
+  },
   { id: 'two', name: '65% board', source: 'Reddit', layout: '65%', price: 180, sound: 'Clacky' },
   { id: 'three', name: 'TKL board', source: 'YouTube Shorts', layout: 'TKL' },
 ]
-const listing = (children, after) => ({ data: { after, children: children.map(data => ({ data })) } })
+const listing = (children, after) => ({ data: { after, children: children.map((data) => ({ data })) } })
 const post = (id, data = {}) => ({
-  id, title: 'Keyboard', permalink: '/r/CustomKeyboards/comments/' + id + '/', ...data,
+  id,
+  title: 'Keyboard',
+  permalink: '/r/CustomKeyboards/comments/' + id + '/',
+  ...data,
 })
 
 it('offers removal for saved builds that are no longer suggestions', () => {
-  const html = renderToStaticMarkup(createElement(Suggestions, {
-    model: { recommendations: [], affinities: [] }, available: [], saved: [builds[0]], searchNotes: {},
-  }))
+  const html = renderToStaticMarkup(
+    createElement(Suggestions, {
+      model: { recommendations: [], affinities: [] },
+      available: [],
+      saved: [builds[0]],
+      searchNotes: {},
+    }),
+  )
   expect(html).toContain('aria-label="Remove 75% board from saved builds"')
 })
 
@@ -40,7 +63,10 @@ describe('the deck', () => {
   it('uses defaults when accessing localStorage itself throws', () => {
     const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
     Object.defineProperty(globalThis, 'localStorage', {
-      configurable: true, get() { throw new Error('Storage denied') },
+      configurable: true,
+      get() {
+        throw new Error('Storage denied')
+      },
     })
     try {
       const profile = readProfile()
@@ -54,32 +80,40 @@ describe('the deck', () => {
 
   it('applies settings to the latest saved votes, not the stale tab snapshot', () => {
     let value
-    const storage = { getItem: () => value, setItem: (_, next) => { value = next } }
+    const storage = {
+      getItem: () => value,
+      setItem: (_, next) => {
+        value = next
+      },
+    }
     const stale = readProfile(storage)
     const vote = { build: builds[0], reaction: 'like' }
-    updateProfile(stale, profile => ({ ...profile, votes: [vote] }), storage)
-    updateProfile(stale, profile => ({ ...profile, autoSound: false }), storage)
+    updateProfile(stale, (profile) => ({ ...profile, votes: [vote] }), storage)
+    updateProfile(stale, (profile) => ({ ...profile, autoSound: false }), storage)
     expect(readProfile(storage)).toMatchObject({ votes: [vote], autoSound: false })
   })
 
   it('retries after a failed storage write without losing that swipe or another tab’s swipe', () => {
     let value
     let blocked = false
-    const storage = { getItem: () => value, setItem: (_, next) => {
-      if (blocked) throw new Error('Storage quota exceeded')
-      value = next
-    } }
+    const storage = {
+      getItem: () => value,
+      setItem: (_, next) => {
+        if (blocked) throw new Error('Storage quota exceeded')
+        value = next
+      },
+    }
     const initial = readProfile(storage)
     writeProfile(initial, storage)
     blocked = true
     const vote = { build: builds[0], reaction: 'like' }
-    const swipe = profile => ({ ...profile, votes: addVote(profile.votes, vote) })
+    const swipe = (profile) => ({ ...profile, votes: addVote(profile.votes, vote) })
     const inMemory = updateProfile(initial, swipe, storage)
     expect(inMemory.persistent).toBe(false)
     blocked = false
     const other = { build: builds[1], reaction: 'superLike' }
     writeProfile({ ...initial, votes: [other] }, storage)
-    const retried = updateProfile(inMemory.profile, profile => ({ ...profile, autoSound: false }), storage, [swipe])
+    const retried = updateProfile(inMemory.profile, (profile) => ({ ...profile, autoSound: false }), storage, [swipe])
     expect(retried.persistent).toBe(true)
     expect(readProfile(storage)).toMatchObject({ votes: [other, vote], autoSound: false })
   })
@@ -106,21 +140,26 @@ describe('the deck', () => {
 
   it('preserves likes, rejects and super likes after restoring the local profile', () => {
     const entries = new Map()
-    const storage = { getItem: key => entries.get(key), setItem: (key, value) => entries.set(key, value) }
+    const storage = { getItem: (key) => entries.get(key), setItem: (key, value) => entries.set(key, value) }
     const profile = readProfile(storage)
     for (const [index, reaction] of ['like', 'reject', 'superLike'].entries()) {
       profile.votes = addVote(profile.votes, { build: builds[index], reaction })
     }
     profile.votes = addVote(profile.votes, { build: builds[0], reaction: 'superLike' })
     expect(writeProfile(profile, storage)).toBe(true)
-    expect(readProfile(storage).votes.map(vote => vote.reaction)).toEqual(['like', 'reject', 'superLike'])
+    expect(readProfile(storage).votes.map((vote) => vote.reaction)).toEqual(['like', 'reject', 'superLike'])
   })
 
   it('stores the current live card and previously seen IDs across reloads', () => {
     let value
-    const storage = { getItem: () => value, setItem: (_, next) => { value = next } }
+    const storage = {
+      getItem: () => value,
+      setItem: (_, next) => {
+        value = next
+      },
+    }
     const deck = { active: builds[1], seen: [builds[0].id, builds[1].id] }
-    updateProfile(readProfile(storage), profile => ({ ...profile, deck }), storage)
+    updateProfile(readProfile(storage), (profile) => ({ ...profile, deck }), storage)
     expect(readProfile(storage).deck).toEqual(deck)
   })
 
@@ -134,9 +173,16 @@ describe('the deck', () => {
   })
 
   it('filters both properties of silent linear switches and excludes static galleries from playable media', () => {
-    const build = parseRedditPosts(listing([post('one', { title: 'Silent linear switches', gallery_data: { items: [{ media_id: 'a' }, { media_id: 'b' }] },
-      media_metadata: { a: { s: { u: 'https://i.redd.it/a.jpg' } }, b: { s: { u: 'https://i.redd.it/b.jpg' } } },
-    })]), 'CustomKeyboards')[0]
+    const build = parseRedditPosts(
+      listing([
+        post('one', {
+          title: 'Silent linear switches',
+          gallery_data: { items: [{ media_id: 'a' }, { media_id: 'b' }] },
+          media_metadata: { a: { s: { u: 'https://i.redd.it/a.jpg' } }, b: { s: { u: 'https://i.redd.it/b.jpg' } } },
+        }),
+      ]),
+      'CustomKeyboards',
+    )[0]
     expect(build.media).toEqual({ type: 'gallery', urls: ['https://i.redd.it/a.jpg', 'https://i.redd.it/b.jpg'] })
     for (const excluded of ['Silent', 'Linear']) {
       const filters = defaultFilters()
@@ -173,16 +219,28 @@ describe('configured sources', () => {
     const search = { builds: [builds[2]], notes: {}, more: async () => base }
     const filters = defaultFilters()
     filters.exclude.layout.push('TKL')
-    expect(pagingTarget(3, search.builds.filter(build => matches(build, filters)).length, base, search)).toBe('search')
+    expect(pagingTarget(3, search.builds.filter((build) => matches(build, filters)).length, base, search)).toBe(
+      'search',
+    )
     expect(pagingTarget(3, undefined, base, search)).toBeUndefined()
   })
   it('takes Shorts lockups only and rejects lookalike thumbnail hostnames', () => {
-    const contents = [{ videoRenderer: { videoId: 'zyxwvutsrqp' } }, { shortsLockupViewModel: {
-      overlayMetadata: { primaryText: { content: 'Electrocapacitive switches' } },
-      onTap: { innertubeCommand: { reelWatchEndpoint: {
-        videoId: 'abcdefghijk', thumbnail: { thumbnails: [{ url: 'https://i.ytimg.com.example.org/one.jpg' }] },
-      } } },
-    } }]
+    const contents = [
+      { videoRenderer: { videoId: 'zyxwvutsrqp' } },
+      {
+        shortsLockupViewModel: {
+          overlayMetadata: { primaryText: { content: 'Electrocapacitive switches' } },
+          onTap: {
+            innertubeCommand: {
+              reelWatchEndpoint: {
+                videoId: 'abcdefghijk',
+                thumbnail: { thumbnails: [{ url: 'https://i.ytimg.com.example.org/one.jpg' }] },
+              },
+            },
+          },
+        },
+      },
+    ]
     const shorts = parseYouTubeShorts('<script>var ytInitialData = ' + JSON.stringify({ contents }) + ';</script>')
     expect(shorts).toHaveLength(1)
     expect(shorts[0]).toMatchObject({ source: 'YouTube Shorts', switchType: 'Electrocapacitive' })
@@ -190,9 +248,16 @@ describe('configured sources', () => {
   })
 
   it('takes first-party Reddit media and learns only traits stated in the post', () => {
-    const first = { id: 'one', title: '65% board, linear switches and thocky', permalink: '/r/CustomKeyboards/comments/test/',
-      url: 'https://i.redd.it/keyboard.jpg' }
-    const builds = parseRedditPosts({ data: { children: [{ data: first }, { data: { ...first, id: 'two', over_18: true } }] } }, 'CustomKeyboards')
+    const first = {
+      id: 'one',
+      title: '65% board, linear switches and thocky',
+      permalink: '/r/CustomKeyboards/comments/test/',
+      url: 'https://i.redd.it/keyboard.jpg',
+    }
+    const builds = parseRedditPosts(
+      { data: { children: [{ data: first }, { data: { ...first, id: 'two', over_18: true } }] } },
+      'CustomKeyboards',
+    )
     expect(builds).toHaveLength(1)
     expect(builds[0]).toMatchObject({ layout: '65%', switchType: 'Linear', sound: 'Thocky', media: { type: 'image' } })
     expect(builds[0].stabilizers).toBeUndefined()
@@ -214,7 +279,8 @@ describe('configured sources', () => {
   })
 
   it('searches enabled Reddit communities and follows the returned cursor', async () => {
-    const fetch = vi.fn()
+    const fetch = vi
+      .fn()
       .mockResolvedValueOnce({ ok: true, text: () => JSON.stringify(listing([post('one')], 't3_one')) })
       .mockResolvedValueOnce({ ok: true, text: () => JSON.stringify(listing([post('two')])) })
     vi.stubGlobal('fetch', fetch)
@@ -223,7 +289,8 @@ describe('configured sources', () => {
       settings.Reddit.input = 'CustomKeyboards'
       settings['YouTube Shorts'].enabled = false
       const query = learnedQuery([
-        { feature: 'Layout · 75%', weight: 1 }, { feature: 'Sound · Thocky', weight: 0.6 },
+        { feature: 'Layout · 75%', weight: 1 },
+        { feature: 'Sound · Thocky', weight: 0.6 },
         { feature: 'Switch type · Clicky', weight: -0.5 },
       ])
       const feed = await fetchFeed(settings, new AbortController().signal, query)
@@ -242,14 +309,18 @@ describe('configured sources', () => {
   it('loads the native channel feed even when the optional YouTube API search succeeds', async () => {
     const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
     const invoke = vi.spyOn(tauri, 'invoke').mockImplementation(async (_, { url }) => {
-      if (url.includes('googleapis')) return JSON.stringify({ items: [
-        { id: { videoId: 'abcdefghijk' }, snippet: { title: 'API result' } },
-      ], nextPageToken: 'page2' })
+      if (url.includes('googleapis'))
+        return JSON.stringify({
+          items: [{ id: { videoId: 'abcdefghijk' }, snippet: { title: 'API result' } }],
+          nextPageToken: 'page2',
+        })
       if (url.includes('videos.xml')) return ''
-      const contents = { shortsLockupViewModel: {
-        overlayMetadata: { primaryText: { content: 'Channel Short' } },
-        onTap: { innertubeCommand: { reelWatchEndpoint: { videoId: 'zyxwvutsrqp' } } },
-      } }
+      const contents = {
+        shortsLockupViewModel: {
+          overlayMetadata: { primaryText: { content: 'Channel Short' } },
+          onTap: { innertubeCommand: { reelWatchEndpoint: { videoId: 'zyxwvutsrqp' } } },
+        },
+      }
       return '<script>var ytInitialData = ' + JSON.stringify({ contents }) + ';</script>'
     })
     try {
@@ -258,7 +329,7 @@ describe('configured sources', () => {
       config.youtubeChannels = 'UCabcdefghijklmnopqrstuv'
       config.youtubeKey = 'test'
       const result = await fetchFeed(config, new AbortController().signal)
-      expect(result.builds.map(build => build.name)).toEqual(['Channel Short', 'API result'])
+      expect(result.builds.map((build) => build.name)).toEqual(['Channel Short', 'API result'])
       expect(invoke.mock.calls.some(([, { url }]) => url.includes('/feeds/videos.xml'))).toBe(true)
       expect(result.more).toBeTypeOf('function')
     } finally {
@@ -268,11 +339,24 @@ describe('configured sources', () => {
   })
 
   it('keeps the source clip, its Reddit audio manifest and the video fallback', () => {
-    const [build] = parseRedditPosts(listing([post('video', { media: { reddit_video: {
-      fallback_url: 'https://v.redd.it/keyb/DASH_720.mp4', hls_url: 'https://v.redd.it/keyb/HLSPlaylist.m3u8',
-    } } })]), 'CustomKeyboards')
-    expect(build.media).toMatchObject({ type: 'video', hls: 'https://v.redd.it/keyb/HLSPlaylist.m3u8',
-      url: 'https://v.redd.it/keyb/DASH_720.mp4' })
+    const [build] = parseRedditPosts(
+      listing([
+        post('video', {
+          media: {
+            reddit_video: {
+              fallback_url: 'https://v.redd.it/keyb/DASH_720.mp4',
+              hls_url: 'https://v.redd.it/keyb/HLSPlaylist.m3u8',
+            },
+          },
+        }),
+      ]),
+      'CustomKeyboards',
+    )
+    expect(build.media).toMatchObject({
+      type: 'video',
+      hls: 'https://v.redd.it/keyb/HLSPlaylist.m3u8',
+      url: 'https://v.redd.it/keyb/DASH_720.mp4',
+    })
     expect(matches(build, { ...defaultFilters(), soundOnly: true })).toBe(true)
   })
 })
@@ -283,5 +367,5 @@ it('runs the actual Rust/WASM model and returns a personalized live ranking', ()
   const updated = learn([{ build: builds[0], reaction: 'superLike' }], builds)
   expect(updated.recommendations[0]).toMatchObject({ id: builds[0].id })
   expect(updated.recommendations[0].score).toBeGreaterThan(neutral.recommendations[0].score)
-  expect(updated.affinities.some(item => item.feature === 'Sound · Thocky')).toBe(true)
+  expect(updated.affinities.some((item) => item.feature === 'Sound · Thocky')).toBe(true)
 })

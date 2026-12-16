@@ -1,5 +1,5 @@
 export const SOURCES = ['Reddit', 'YouTube Shorts'] as const
-export type SocialSource = typeof SOURCES[number]
+export type SocialSource = (typeof SOURCES)[number]
 export type Reaction = 'reject' | 'like' | 'superLike'
 export type Media =
   | { type: 'image'; url: string }
@@ -32,10 +32,23 @@ export interface Build {
   board?: string
 }
 
-export interface Vote { build: Build; reaction: Reaction }
-export interface Affinity { feature: string; weight: number }
-export interface Recommendation { id: string; score: number; reasons: string[] }
-export interface Profile { recommendations: Recommendation[]; affinities: Affinity[] }
+export interface Vote {
+  build: Build
+  reaction: Reaction
+}
+export interface Affinity {
+  feature: string
+  weight: number
+}
+export interface Recommendation {
+  id: string
+  score: number
+  reasons: string[]
+}
+export interface Profile {
+  recommendations: Recommendation[]
+  affinities: Affinity[]
+}
 
 export const FILTER_GROUPS = [
   ['Layout', 'layout', ['40%', '60%', '65%', '75%', 'TKL', '96%', 'Full-size', 'Alice', 'Split']],
@@ -43,7 +56,7 @@ export const FILTER_GROUPS = [
   ['Sound profile', 'sound', ['Thocky', 'Clacky', 'Creamy', 'Marbly', 'Quiet']],
   ['Case material', 'caseMaterial', ['Aluminum', 'Polycarbonate', 'ABS', 'Wood', 'Injection-molded plastic']],
 ] as const
-export type FilterField = typeof FILTER_GROUPS[number][1]
+export type FilterField = (typeof FILTER_GROUPS)[number][1]
 export type Filters = {
   exclude: Record<FilterField, string[]>
   max: number
@@ -53,7 +66,8 @@ export type Filters = {
 export const MAX_BUDGET = 600
 export const defaultFilters = (): Filters => ({
   exclude: { layout: [], switchType: [], sound: [], caseMaterial: [] },
-  max: MAX_BUDGET, soundOnly: false,
+  max: MAX_BUDGET,
+  soundOnly: false,
 })
 
 export function hasPlayableMedia(build: Build) {
@@ -64,8 +78,8 @@ export function matches(build: Build, filters: Filters) {
   if (filters.max < MAX_BUDGET && (build.price === undefined || build.price > filters.max)) return false
   if (filters.soundOnly && !hasPlayableMedia(build)) return false
   return FILTER_GROUPS.every(([, field]) => {
-    const traits = field === 'switchType' ? [build.switchType, ...build.switchTypes ?? []] : [build[field]]
-    return traits.every(trait => !trait || !filters.exclude[field].includes(trait))
+    const traits = field === 'switchType' ? [build.switchType, ...(build.switchTypes ?? [])] : [build[field]]
+    return traits.every((trait) => !trait || !filters.exclude[field].includes(trait))
   })
 }
 

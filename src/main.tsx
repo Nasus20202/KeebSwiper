@@ -7,7 +7,15 @@ import { learn, loadEngine } from './engine/model'
 import type { Gesture } from './gestures'
 import { Detail, FilterPanel, Likes, ProfilePanel, Suggestions } from './Panels'
 import { addVote, readProfile, undoVote, updateProfile, type ProfileChange } from './persistence'
-import { fetchFeed, learnedQuery, mixBuilds, pagingTarget, sourceIncludesBuild, type Feed, type SourcesConfig } from './sources'
+import {
+  fetchFeed,
+  learnedQuery,
+  mixBuilds,
+  pagingTarget,
+  sourceIncludesBuild,
+  type Feed,
+  type SourcesConfig,
+} from './sources'
 import './styles.css'
 
 const tabs = [
@@ -17,7 +25,7 @@ const tabs = [
   ['Suggestions', Sparkles],
   ['Profile', UserRound],
 ] as const
-type Tab = typeof tabs[number][0]
+type Tab = (typeof tabs)[number][0]
 
 function App() {
   const [profile, setProfile] = useState(readProfile)
@@ -57,16 +65,19 @@ function App() {
   useEffect(() => {
     const controller = new AbortController()
     setLoading(true)
-    void loadEngine().then(() => fetchFeed(sourceSettings, controller.signal)).then(result => {
-      if (controller.signal.aborted) return
-      setFeed(result)
-      setLoading(false)
-    }).catch(() => {
-      if (controller.signal.aborted) return
-      setFeed({ builds: [], notes: {} })
-      setLoading(false)
-      setModelError(true)
-    })
+    void loadEngine()
+      .then(() => fetchFeed(sourceSettings, controller.signal))
+      .then((result) => {
+        if (controller.signal.aborted) return
+        setFeed(result)
+        setLoading(false)
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return
+        setFeed({ builds: [], notes: {} })
+        setLoading(false)
+        setModelError(true)
+      })
     return () => controller.abort()
   }, [sourceSettings, refresh])
 
@@ -75,54 +86,95 @@ function App() {
   const query = manualQuery || learnedQuery(model?.affinities)
   useEffect(() => {
     setSearchFeed({ builds: [], notes: {} })
-    if (!query) { setSearchLoading(false); return }
+    if (!query) {
+      setSearchLoading(false)
+      return
+    }
     const controller = new AbortController()
     setSearchLoading(true)
-    const timer = setTimeout(() => {
-      void loadEngine().then(() => fetchFeed(sourceSettings, controller.signal, query)).then(result => {
-        if (!controller.signal.aborted) setSearchFeed(result)
-      }).catch(() => {}).finally(() => {
-        if (!controller.signal.aborted) setSearchLoading(false)
-      })
-    }, manualQuery ? 0 : 750)
-    return () => { clearTimeout(timer); controller.abort() }
+    const timer = setTimeout(
+      () => {
+        void loadEngine()
+          .then(() => fetchFeed(sourceSettings, controller.signal, query))
+          .then((result) => {
+            if (!controller.signal.aborted) setSearchFeed(result)
+          })
+          .catch(() => {})
+          .finally(() => {
+            if (!controller.signal.aborted) setSearchLoading(false)
+          })
+      },
+      manualQuery ? 0 : 750,
+    )
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
   }, [sourceSettings, query, manualQuery, refresh])
 
-  const available = useMemo(() => mixBuilds(searchFeed.builds, feed.builds)
-    .filter(build => sourceIncludesBuild(sourceSettings, build) && matches(build, filters)), [searchFeed, feed, sourceSettings, filters])
-  const manualResults = manualQuery ? available.filter(build => searchFeed.builds.some(result => result.id === build.id)) : undefined
+  const available = useMemo(
+    () =>
+      mixBuilds(searchFeed.builds, feed.builds).filter(
+        (build) => sourceIncludesBuild(sourceSettings, build) && matches(build, filters),
+      ),
+    [searchFeed, feed, sourceSettings, filters],
+  )
+  const manualResults = manualQuery
+    ? available.filter((build) => searchFeed.builds.some((result) => result.id === build.id))
+    : undefined
   useEffect(() => {
     let canceled = false
-    void loadEngine().then(() => {
-      if (!canceled) setModel(learn(votes, available))
-    }).catch(() => {
-      if (!canceled) setModelError(true)
-    })
-    return () => { canceled = true }
+    void loadEngine()
+      .then(() => {
+        if (!canceled) setModel(learn(votes, available))
+      })
+      .catch(() => {
+        if (!canceled) setModelError(true)
+      })
+    return () => {
+      canceled = true
+    }
   }, [votes, available])
 
-  useLayoutEffect(() => { if (main.current) main.current.scrollTop = 0 }, [tab, detail])
+  useLayoutEffect(() => {
+    if (main.current) main.current.scrollTop = 0
+  }, [tab, detail])
   useEffect(() => () => clearTimeout(toastTimer.current), [])
 
-  const history = new Set(votes.map(vote => vote.build.id))
-  const deck = available.filter(build => !history.has(build.id))
+  const history = new Set(votes.map((vote) => vote.build.id))
+  const deck = available.filter((build) => !history.has(build.id))
   const savedCard = profile.deck.active
-  const canRestore = savedCard && sourceIncludesBuild(sourceSettings, savedCard) && !history.has(savedCard.id) && matches(savedCard, filters)
-  const current = deck.find(build => build.id === currentId) ?? (canRestore ? savedCard : undefined)
-    ?? deck.find(build => !profile.deck.seen.includes(build.id)) ?? deck[0]
+  const canRestore =
+    savedCard &&
+    sourceIncludesBuild(sourceSettings, savedCard) &&
+    !history.has(savedCard.id) &&
+    matches(savedCard, filters)
+  const current =
+    deck.find((build) => build.id === currentId) ??
+    (canRestore ? savedCard : undefined) ??
+    deck.find((build) => !profile.deck.seen.includes(build.id)) ??
+    deck[0]
   const liveCount = feed.builds.length + searchFeed.builds.length
-  const deckStatus = modelError ? 'The on-device engine could not start. Reload the app to try again.'
-    : liveCount ? undefined : Object.values({ ...feed.notes, ...searchFeed.notes }).join(' ') || 'Turn on a source to discover keyboards.'
+  const deckStatus = modelError
+    ? 'The on-device engine could not start. Reload the app to try again.'
+    : liveCount
+      ? undefined
+      : Object.values({ ...feed.notes, ...searchFeed.notes }).join(' ') || 'Turn on a source to discover keyboards.'
 
   useEffect(() => {
     if (!current || current.id === profile.deck.active?.id) return
-    changeProfile(state => ({ ...state, deck: {
-      active: current,
-      seen: [...new Set([...state.deck.seen, current.id])].slice(-500),
-    } }))
+    changeProfile((state) => ({
+      ...state,
+      deck: {
+        active: current,
+        seen: [...new Set([...state.deck.seen, current.id])].slice(-500),
+      },
+    }))
   }, [current, profile.deck.active?.id])
 
-  useEffect(() => { setPages(0) }, [sourceSettings, refresh, query])
+  useEffect(() => {
+    setPages(0)
+  }, [sourceSettings, refresh, query])
   const target = pagingTarget(deck.length, manualResults?.length, feed, searchFeed)
   const nextPage = target === 'search' ? searchFeed.more : target === 'base' ? feed.more : undefined
   useEffect(() => {
@@ -130,16 +182,27 @@ function App() {
     let stale = false
     setPaging(true)
     const applyPage = target === 'search' ? setSearchFeed : setFeed
-    void nextPage().then(next => {
-      if (stale) return
-      applyPage(previous => previous.more === nextPage ? {
-        builds: [...new Map([...previous.builds, ...next.builds].map(build => [build.id, build])).values()],
-        notes: { ...previous.notes, ...next.notes },
-        more: next.more,
-      } : previous)
-      setPages(count => count + 1)
-    }).finally(() => { if (!stale) setPaging(false) })
-    return () => { stale = true; setPaging(false) }
+    void nextPage()
+      .then((next) => {
+        if (stale) return
+        applyPage((previous) =>
+          previous.more === nextPage
+            ? {
+                builds: [...new Map([...previous.builds, ...next.builds].map((build) => [build.id, build])).values()],
+                notes: { ...previous.notes, ...next.notes },
+                more: next.more,
+              }
+            : previous,
+        )
+        setPages((count) => count + 1)
+      })
+      .finally(() => {
+        if (!stale) setPaging(false)
+      })
+    return () => {
+      stale = true
+      setPaging(false)
+    }
   }, [nextPage, target, loading, searchLoading, pages])
 
   useLayoutEffect(() => {
@@ -166,12 +229,17 @@ function App() {
   }
 
   function vote(build: Build, reaction: Reaction) {
-    if (currentProfile.current.votes.some(item => item.build.id === build.id)) return
-    const following = deck[deck.indexOf(build) + 1] ?? deck.find(item => item.id !== build.id)
-    changeProfile(previous => ({ ...previous, votes: addVote(previous.votes, { build, reaction }), deck: {
-      active: following, seen: [...new Set([...previous.deck.seen, build.id])].slice(-500),
-    } }))
-    setProgress(count => count + 1)
+    if (currentProfile.current.votes.some((item) => item.build.id === build.id)) return
+    const following = deck[deck.indexOf(build) + 1] ?? deck.find((item) => item.id !== build.id)
+    changeProfile((previous) => ({
+      ...previous,
+      votes: addVote(previous.votes, { build, reaction }),
+      deck: {
+        active: following,
+        seen: [...new Set([...previous.deck.seen, build.id])].slice(-500),
+      },
+    }))
+    setProgress((count) => count + 1)
     setCurrentId(following?.id)
     setDetail(undefined)
     announce({ reject: 'Passed', like: 'Added to My likes', superLike: 'Super liked ★' }[reaction])
@@ -182,74 +250,141 @@ function App() {
     if (action === 'details') {
       wheelDetails.current = wheel ? performance.now() + 300 : 0
       setDetail(current)
-    }
-    else vote(current, action)
+    } else vote(current, action)
   }
 
   function undo() {
     const previous = votes.at(-1)
     if (!previous) return
-    const result = changeProfile(state => undoVote(state, previous.build))
-    if (result.votes.some(vote => vote.build.id === previous.build.id)) {
+    const result = changeProfile((state) => undoVote(state, previous.build))
+    if (result.votes.some((vote) => vote.build.id === previous.build.id)) {
       announce('Allow this card in Filters and Sources before undoing')
       return
     }
-    setProgress(count => Math.max(0, count - 1))
+    setProgress((count) => Math.max(0, count - 1))
     setCurrentId(previous.build.id)
     announce('Last swipe undone')
   }
 
   function apply(next: Filters) {
-    changeProfile(previous => ({ ...previous, filters: next, deck: { ...previous.deck, active: undefined } }))
+    changeProfile((previous) => ({ ...previous, filters: next, deck: { ...previous.deck, active: undefined } }))
     setCurrentId(undefined)
-    setRefresh(value => value + 1)
+    setRefresh((value) => value + 1)
     select('Swipe')
     announce('Filters applied')
   }
 
   const isDeck = tab === 'Swipe' && !detail
-  return <div className="app">
-    <header className="topbar">
-      <button className="brand" onClick={() => select('Swipe')} aria-label="KeebSwiper home"><Keyboard size={25} strokeWidth={2.45} /><span>keebswiper</span></button>
-      <button className="icon-button" onClick={() => select('Filters')} aria-label="Discovery settings"><SlidersHorizontal size={21} /></button>
-    </header>
-    {!persistent && <div className="storage-warning" role="alert">Local storage is unavailable. Swipes may be lost when the app closes.</div>}
-    <main ref={main} className={isDeck ? 'deck-main' : undefined}>
-      {detail ? <Detail build={detail} back={() => setDetail(undefined)} autoSound={profile.autoSound} />
-        : tab === 'Swipe' ? <Deck build={current} total={Math.max(deck.length, current ? 1 : 0)} progress={progress} autoSound={profile.autoSound}
-          gesture={gesture} rewind={votes.length ? undo : undefined} filters={() => select('Filters')} sources={() => select('Profile')}
-          refresh={() => setRefresh(value => value + 1)} search={() => select('Suggestions')}
-          loading={loading || searchLoading || paging} status={deckStatus} />
-          : tab === 'Filters' ? <FilterPanel filters={filters} apply={apply} />
-            : tab === 'My likes' ? <Likes votes={votes} open={setDetail} />
-              : tab === 'Suggestions' ? <Suggestions model={model} modelError={modelError} voted={votes.length > 0}
-                available={manualResults ?? available} saved={profile.saved} open={setDetail} query={manualQuery} learned={learnedQuery(model?.affinities)}
-                search={value => { setManualQuery(value); setRefresh(count => count + 1) }}
-                searching={searchLoading || (paging && target === 'search')} searchNotes={searchFeed.notes}
-                save={build => changeProfile(previous => ({ ...previous,
-                  saved: previous.saved.some(item => item.id === build.id)
-                    ? previous.saved.filter(item => item.id !== build.id) : [...previous.saved, build],
-                }))} />
-                : <ProfilePanel votes={votes} model={model} autoSound={profile.autoSound}
-                  sourceSettings={sourceSettings} notes={feed.notes} loading={loading}
-                  saveSources={(sources: SourcesConfig) => {
-                    changeProfile(previous => ({ ...previous, sources,
-                      deck: previous.deck.active && !sourceIncludesBuild(sources, previous.deck.active)
-                        ? { ...previous.deck, active: undefined } : previous.deck,
-                    }))
-                    setRefresh(value => value + 1)
-                  }}
-                  setAutoSound={autoSound => changeProfile(previous => ({ ...previous, autoSound }))}
-                  reset={() => { setProgress(0); setCurrentId(undefined); changeProfile(previous => ({ ...previous, votes: [], saved: [], deck: { seen: [] } })); announce('Taste profile reset') }} />}
-    </main>
-    {detail && tab === 'Swipe' && <div className="detail-actions"><Actions vote={reaction => vote(detail, reaction)} /></div>}
-    <nav className="bottom" aria-label="Main navigation">
-      {tabs.map(([label, Icon]) => <button key={label} onClick={() => select(label)} aria-current={label === tab ? 'page' : undefined}>
-        <Icon size={22} strokeWidth={label === tab ? 2.35 : 1.8} /><span>{label}</span>
-      </button>)}
-    </nav>
-    <div className="toast" role="status">{toast}</div>
-  </div>
+  return (
+    <div className="app">
+      <header className="topbar">
+        <button className="brand" onClick={() => select('Swipe')} aria-label="KeebSwiper home">
+          <Keyboard size={25} strokeWidth={2.45} />
+          <span>keebswiper</span>
+        </button>
+        <button className="icon-button" onClick={() => select('Filters')} aria-label="Discovery settings">
+          <SlidersHorizontal size={21} />
+        </button>
+      </header>
+      {!persistent && (
+        <div className="storage-warning" role="alert">
+          Local storage is unavailable. Swipes may be lost when the app closes.
+        </div>
+      )}
+      <main ref={main} className={isDeck ? 'deck-main' : undefined}>
+        {detail ? (
+          <Detail build={detail} back={() => setDetail(undefined)} autoSound={profile.autoSound} />
+        ) : tab === 'Swipe' ? (
+          <Deck
+            build={current}
+            total={Math.max(deck.length, current ? 1 : 0)}
+            progress={progress}
+            autoSound={profile.autoSound}
+            gesture={gesture}
+            rewind={votes.length ? undo : undefined}
+            filters={() => select('Filters')}
+            sources={() => select('Profile')}
+            refresh={() => setRefresh((value) => value + 1)}
+            search={() => select('Suggestions')}
+            loading={loading || searchLoading || paging}
+            status={deckStatus}
+          />
+        ) : tab === 'Filters' ? (
+          <FilterPanel filters={filters} apply={apply} />
+        ) : tab === 'My likes' ? (
+          <Likes votes={votes} open={setDetail} />
+        ) : tab === 'Suggestions' ? (
+          <Suggestions
+            model={model}
+            modelError={modelError}
+            voted={votes.length > 0}
+            available={manualResults ?? available}
+            saved={profile.saved}
+            open={setDetail}
+            query={manualQuery}
+            learned={learnedQuery(model?.affinities)}
+            search={(value) => {
+              setManualQuery(value)
+              setRefresh((count) => count + 1)
+            }}
+            searching={searchLoading || (paging && target === 'search')}
+            searchNotes={searchFeed.notes}
+            save={(build) =>
+              changeProfile((previous) => ({
+                ...previous,
+                saved: previous.saved.some((item) => item.id === build.id)
+                  ? previous.saved.filter((item) => item.id !== build.id)
+                  : [...previous.saved, build],
+              }))
+            }
+          />
+        ) : (
+          <ProfilePanel
+            votes={votes}
+            model={model}
+            autoSound={profile.autoSound}
+            sourceSettings={sourceSettings}
+            notes={feed.notes}
+            loading={loading}
+            saveSources={(sources: SourcesConfig) => {
+              changeProfile((previous) => ({
+                ...previous,
+                sources,
+                deck:
+                  previous.deck.active && !sourceIncludesBuild(sources, previous.deck.active)
+                    ? { ...previous.deck, active: undefined }
+                    : previous.deck,
+              }))
+              setRefresh((value) => value + 1)
+            }}
+            setAutoSound={(autoSound) => changeProfile((previous) => ({ ...previous, autoSound }))}
+            reset={() => {
+              setProgress(0)
+              setCurrentId(undefined)
+              changeProfile((previous) => ({ ...previous, votes: [], saved: [], deck: { seen: [] } }))
+              announce('Taste profile reset')
+            }}
+          />
+        )}
+      </main>
+      {detail && tab === 'Swipe' && (
+        <div className="detail-actions">
+          <Actions vote={(reaction) => vote(detail, reaction)} />
+        </div>
+      )}
+      <nav className="bottom" aria-label="Main navigation">
+        {tabs.map(([label, Icon]) => (
+          <button key={label} onClick={() => select(label)} aria-current={label === tab ? 'page' : undefined}>
+            <Icon size={22} strokeWidth={label === tab ? 2.35 : 1.8} />
+            <span>{label}</span>
+          </button>
+        ))}
+      </nav>
+      <div className="toast" role="status">
+        {toast}
+      </div>
+    </div>
+  )
 }
 
 createRoot(document.getElementById('root')!).render(<App />)

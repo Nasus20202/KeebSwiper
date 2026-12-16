@@ -16,15 +16,21 @@ function restore(initial: LocalProfile, json: string): LocalProfile {
   const stored = JSON.parse(json) as Partial<LocalProfile>
   const sources = { ...defaultSources(), ...stored.sources }
   return {
-    ...initial, ...stored,
+    ...initial,
+    ...stored,
     sources: JSON.stringify(sources) === JSON.stringify(initial.sources) ? initial.sources : sources,
-    saved: (stored.saved ?? []).filter(build => typeof build === 'object' && build?.id),
+    saved: (stored.saved ?? []).filter((build) => typeof build === 'object' && build?.id),
   }
 }
 
 export function readProfile(storage?: Pick<Storage, 'getItem'>): LocalProfile {
   const initial: LocalProfile = {
-    votes: [], filters: defaultFilters(), sources: defaultSources(), autoSound: true, saved: [], deck: { seen: [] },
+    votes: [],
+    filters: defaultFilters(),
+    sources: defaultSources(),
+    autoSound: true,
+    saved: [],
+    deck: { seen: [] },
   }
   try {
     const json = (storage ?? globalThis.localStorage).getItem(STORAGE_KEY)
@@ -44,8 +50,12 @@ export function writeProfile(profile: LocalProfile, storage?: Pick<Storage, 'set
   }
 }
 
-export function updateProfile(current: LocalProfile, change: ProfileChange,
-  storage?: Pick<Storage, 'getItem' | 'setItem'>, pending: ProfileChange[] = []) {
+export function updateProfile(
+  current: LocalProfile,
+  change: ProfileChange,
+  storage?: Pick<Storage, 'getItem' | 'setItem'>,
+  pending: ProfileChange[] = [],
+) {
   let target
   let latest = current
   try {
@@ -60,11 +70,14 @@ export function updateProfile(current: LocalProfile, change: ProfileChange,
 }
 
 export function addVote(votes: Vote[], vote: Vote) {
-  return votes.some(previous => previous.build.id === vote.build.id) ? votes : [...votes, vote]
+  return votes.some((previous) => previous.build.id === vote.build.id) ? votes : [...votes, vote]
 }
 
 export function undoVote(profile: LocalProfile, build: Build) {
   if (!sourceIncludesBuild(profile.sources, build) || !matches(build, profile.filters)) return profile
-  return { ...profile, votes: profile.votes.filter(vote => vote.build.id !== build.id),
-    deck: { ...profile.deck, active: build } }
+  return {
+    ...profile,
+    votes: profile.votes.filter((vote) => vote.build.id !== build.id),
+    deck: { ...profile.deck, active: build },
+  }
 }
