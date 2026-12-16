@@ -54,6 +54,11 @@ function providerUrl(raw: string | undefined, hosts: string[]) {
 
 const redditImage = (url?: string) => providerUrl(url, ['i.redd.it', 'preview.redd.it'])
 
+interface RedditVideo {
+  fallback_url?: string
+  hls_url?: string
+}
+
 interface RedditPost {
   id?: string
   title?: string
@@ -64,10 +69,27 @@ interface RedditPost {
   over_18?: boolean
   stickied?: boolean
   url?: string
-  media?: { reddit_video?: { fallback_url?: string; hls_url?: string } }
+  media?: { reddit_video?: RedditVideo }
+  secure_media?: { reddit_video?: RedditVideo }
   preview?: { images?: { source?: { url?: string } }[] }
   gallery_data?: { items?: { media_id: string }[] }
   media_metadata?: Record<string, { s?: { u?: string } }>
+  crosspost_parent_list?: RedditPost[]
+}
+
+function redditPostMedia(post: RedditPost): Media | undefined {
+  const fallback = providerUrl(
+    post.secure_media?.reddit_video?.fallback_url ?? post.media?.reddit_video?.fallback_url,
+    ['v.redd.it'],
+  )
+  const hls = providerUrl(post.secure_media?.reddit_video?.hls_url ?? post.media?.reddit_video?.hls_url, ['v.redd.it'])
+  if (hls || fallback) return { type: 'video', url: fallback ?? hls!, hls }
+  const images = (post.gallery_data?.items ?? []).flatMap(
+    (item) => redditImage(post.media_metadata?.[item.media_id]?.s?.u) ?? [],
+  )
+  if (images.length > 1) return { type: 'gallery', urls: images }
+  const image = images[0] ?? redditImage(post.url) ?? redditImage(post.preview?.images?.[0]?.source?.url)
+  if (image) return { type: 'image', url: image }
 }
 
 export function parseRedditPosts(response: unknown, subreddit: string): Build[] {
@@ -84,21 +106,8 @@ export function parseRedditPosts(response: unknown, subreddit: string): Build[] 
       post.over_18
     )
       return []
-    const video = post.media?.reddit_video
-    const fallback = providerUrl(video?.fallback_url, ['v.redd.it'])
-    const hls = providerUrl(video?.hls_url, ['v.redd.it'])
-    const images = (post.gallery_data?.items ?? []).flatMap(
-      (item) => redditImage(post.media_metadata?.[item.media_id]?.s?.u) ?? [],
-    )
-    const image = redditImage(post.preview?.images?.[0]?.source?.url) ?? redditImage(post.url)
-    const media: Media | undefined =
-      hls || fallback
-        ? { type: 'video', url: fallback ?? hls!, hls }
-        : images.length > 1
-          ? { type: 'gallery', urls: images }
-          : images[0] || image
-            ? { type: 'image', url: images[0] || image! }
-            : undefined
+    const parent = post.crosspost_parent_list?.[0]
+    const media = (parent && !parent.over_18 ? redditPostMedia(parent) : undefined) ?? redditPostMedia(post)
     return [
       {
         id: 'reddit:' + post.id,
@@ -303,7 +312,7 @@ async function reddit(
       : 'Reddit: No matching posts were found.'
   return {
     builds,
-    note: (builds.length ? oauthNote : '') + note,
+    note: oauthNote + note,
     unavailable: errors.length === results.length,
     cursors: next,
   }

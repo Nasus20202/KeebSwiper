@@ -223,6 +223,7 @@ function SourcesPanel({
                     autoComplete="off"
                     onChange={(event) => setSources({ ...sources, redditClientId: event.currentTarget.value })}
                   />
+                  <small>If public listings are blocked, use an approved Reddit app ID for authenticated access.</small>
                 </label>
               )}
               {source === 'YouTube Shorts' && (

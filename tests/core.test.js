@@ -418,6 +418,62 @@ describe('configured sources', () => {
     }
   })
 
+  it.each(['', 'gasket'])(
+    'loads images, galleries and videos in native Reddit discovery for query "%s"',
+    async (query) => {
+      const fixture = readFileSync(new URL('./fixtures/reddit-media-listing.json', import.meta.url), 'utf8')
+      const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
+      const invoke = vi.spyOn(tauri, 'invoke').mockResolvedValue(fixture)
+      try {
+        const config = defaultSources()
+        config.Reddit.input = 'CustomKeyboards'
+        config['YouTube Shorts'].enabled = false
+        const feed = await fetchFeed(config, new AbortController().signal, query)
+        const [command, { url }] = invoke.mock.calls[0]
+        expect(command).toBe('source_request')
+        expect(new URL(url).pathname).toBe('/r/CustomKeyboards/' + (query ? 'search' : 'hot') + '.json')
+        expect(new URL(url).searchParams.get('q')).toBe(query || null)
+        expect(feed.builds.map(({ media }) => media)).toEqual([
+          { type: 'image', url: 'https://i.redd.it/example-image.jpg' },
+          {
+            type: 'gallery',
+            urls: [
+              'https://i.redd.it/gallery-first.jpg',
+              'https://preview.redd.it/gallery-second.jpg?width=640&format=pjpg',
+            ],
+          },
+          {
+            type: 'video',
+            url: 'https://v.redd.it/example/DASH_720.mp4',
+            hls: 'https://v.redd.it/example/HLSPlaylist.m3u8',
+          },
+        ])
+      } finally {
+        invoke.mockRestore()
+        native.mockRestore()
+      }
+    },
+  )
+
+  it('explains native Reddit OAuth failure even if the public listing is also blocked', async () => {
+    const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
+    const invoke = vi.spyOn(tauri, 'invoke').mockRejectedValue('HTTP 403')
+    try {
+      const config = defaultSources()
+      config.Reddit.input = 'CustomKeyboards'
+      config.redditClientId = 'fixture-client'
+      config['YouTube Shorts'].enabled = false
+      const feed = await fetchFeed(config, new AbortController().signal)
+      expect(invoke).toHaveBeenNthCalledWith(1, 'reddit_access_token', { clientId: 'fixture-client' })
+      expect(invoke).toHaveBeenNthCalledWith(2, 'source_request', expect.objectContaining({ bearer: undefined }))
+      expect(feed.notes.Reddit).toContain('Reddit OAuth unavailable (HTTP 403); trying public listings.')
+      expect(feed.notes.Reddit).toContain('Requests from this network were blocked.')
+    } finally {
+      invoke.mockRestore()
+      native.mockRestore()
+    }
+  })
+
   it('loads the native channel feed even when the optional YouTube API search succeeds', async () => {
     const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
     const invoke = vi.spyOn(tauri, 'invoke').mockImplementation(async (_, { url }) => {
