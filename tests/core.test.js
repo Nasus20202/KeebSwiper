@@ -9,6 +9,21 @@ import { addVote, readProfile, writeProfile } from '../src/persistence'
 import { clipFromLink, defaultSources, fetchFeed, parseRedditPosts } from '../src/sources'
 
 describe('the deck', () => {
+  it('uses defaults when accessing localStorage itself throws', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true, get() { throw new Error('Storage denied') },
+    })
+    try {
+      const profile = readProfile()
+      expect(profile.votes).toEqual([])
+      expect(writeProfile(profile)).toBe(false)
+    } finally {
+      if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor)
+      else delete globalThis.localStorage
+    }
+  })
+
   it('gives each direction a distinct action and ignores taps', () => {
     expect(swipeGesture(85, 10)).toBe('like')
     expect(swipeGesture(-85, 10)).toBe('reject')

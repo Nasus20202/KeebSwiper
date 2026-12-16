@@ -10,19 +10,19 @@ export interface LocalProfile {
   saved: string[]
 }
 
-export function readProfile(storage: Pick<Storage, 'getItem'> = localStorage): LocalProfile {
+export function readProfile(storage?: Pick<Storage, 'getItem'>): LocalProfile {
   const initial = { votes: [], filters: defaultFilters(), sources: defaultSources(), autoSound: true, saved: [] }
   try {
-    const json = storage.getItem(STORAGE_KEY)
+    const json = (storage ?? globalThis.localStorage).getItem(STORAGE_KEY)
     return json ? { ...initial, ...JSON.parse(json) } : initial
   } catch {
     return initial
   }
 }
 
-export function writeProfile(profile: LocalProfile, storage: Pick<Storage, 'setItem'> = localStorage): boolean {
+export function writeProfile(profile: LocalProfile, storage?: Pick<Storage, 'setItem'>): boolean {
   try {
-    storage.setItem(STORAGE_KEY, JSON.stringify(profile))
+    ;(storage ?? globalThis.localStorage).setItem(STORAGE_KEY, JSON.stringify(profile))
     return true
   } catch {
     return false
