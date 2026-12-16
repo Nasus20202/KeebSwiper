@@ -39,11 +39,13 @@ export function CatalogBrowser({
   loading,
   hidden,
   open,
+  native,
 }: {
   items: CatalogItem[]
   loading: boolean
   hidden: boolean
   open: (build: Build) => void
+  native: boolean
 }) {
   const [kind, setKind] = useState<CatalogItem['kind']>('keyboard')
   const [query, setQuery] = useState('')
@@ -51,6 +53,15 @@ export function CatalogBrowser({
   const group = items.filter((item) => item.kind === kind)
   const results = browseCatalog(group, kind, query, filters)
   const hasPrices = group.some((item) => item.price !== undefined)
+
+  if (!native) {
+    return (
+      <section className="panel" hidden={hidden}>
+        <h1>Catalog</h1>
+        <p className="muted">The database catalog isn’t available in this browser. Use the desktop or mobile app.</p>
+      </section>
+    )
+  }
 
   return (
     <section className="panel" hidden={hidden}>

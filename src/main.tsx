@@ -409,7 +409,13 @@ function App() {
       )}
       <main ref={main} className={isDeck ? 'deck-main' : undefined}>
         {tab === 'Catalog' && (
-          <CatalogBrowser items={catalog} loading={catalogLoading} hidden={!!detail} open={showDetails} />
+          <CatalogBrowser
+            items={catalog}
+            loading={catalogLoading}
+            hidden={!!detail}
+            open={showDetails}
+            native={isTauri()}
+          />
         )}
         {detail ? (
           <Detail

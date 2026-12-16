@@ -44,7 +44,7 @@ describe('catalog browser', () => {
   it('shows the catalog controls and opens details with a database link and both reactions', () => {
     const noop = () => {}
     const browser = renderToStaticMarkup(
-      createElement(CatalogBrowser, { items, loading: false, hidden: false, open: noop }),
+      createElement(CatalogBrowser, { items, loading: false, hidden: false, open: noop, native: true }),
     )
     expect(browser).toContain('Search catalog')
     expect(browser).toContain('Switches')
@@ -62,6 +62,14 @@ describe('catalog browser', () => {
     expect(detail).toContain('45 gf')
     expect(detail).toContain('aria-pressed="false">Like')
     expect(detail).toContain('aria-pressed="true">Super like')
+  })
+
+  it('explains why the catalog is empty in the web build', () => {
+    const browser = renderToStaticMarkup(
+      createElement(CatalogBrowser, { items: [], loading: false, hidden: false, open: () => {}, native: false }),
+    )
+    expect(browser).toContain('Use the desktop or mobile app.')
+    expect(browser).not.toContain('Search catalog')
   })
 
   it('stores one updatable preference vote without changing the swipe deck', () => {
