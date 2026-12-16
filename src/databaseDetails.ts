@@ -231,13 +231,12 @@ function detailRows(row: Row, title = '', listing = false, productPage = false) 
       if (/^(?:b|brand|manufacturer)$/.test(key) && (name === word || name.startsWith(word + ' '))) return []
       if (key === 'model' && (name === word || name.endsWith(' ' + word))) return []
     }
+    const pageLabel = productPage ? key.trim().replace(/[?:\s]+$/, '') : key
+    const pageSection = pageFields.get(pageLabel)
     const [section, [label, format]] =
       fields.get(key) && (!compact.has(key) || listing)
         ? fields.get(key)!
-        : ([
-            pageFields.get(key) ?? 'Other details',
-            [productPage && pageFields.has(key) ? key : humanize(key)] as Field,
-          ] as const)
+        : ([pageSection ?? 'Other details', [productPage && pageSection ? pageLabel : humanize(key)] as Field] as const)
     const formatted = formatValue(value, key, row, format)
     return formatted === undefined ? [] : [{ section, row: { key, label, value: formatted } }]
   })

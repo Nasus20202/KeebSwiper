@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { parseKeyboarDB, parseKeyLabDB } from '../src/catalog'
 import { databaseSections } from '../src/databaseDetails'
+import { parseBoardPage } from '../src/keyboardDb'
 
 const values = (sections) =>
   Object.fromEntries(sections.flatMap(({ rows }) => rows.map(({ label, value }) => [label, value])))
@@ -163,5 +164,31 @@ describe('database field presentation', () => {
       },
       { section: 'Other details', rows: [{ key: 'x', label: 'Additional field (x)', value: 'Unmapped' }] },
     ])
+  })
+
+  it('groups product-page labels with tooltip question marks or trailing colons', () => {
+    const url = 'https://keyboardb.com/keyboards/fixture'
+    const { pageFields } = parseBoardPage(
+      '<h1>Fixture Board</h1><table>' +
+        '<tr><th>Actuation point <span>?</span></th><td>0.1 mm</td></tr>' +
+        '<tr><th>Rapid trigger<span>?</span></th><td>Yes</td></tr>' +
+        '<tr><th>Rapid trigger sensitivity ? </th><td>0.01 mm</td></tr>' +
+        '<tr><th>Polling rate, wired : </th><td>8,000 Hz</td></tr></table>',
+      'Fixture Board',
+    )
+    const sections = databaseSections({
+      id: url,
+      title: 'Fixture Board — product page',
+      label: 'KeyboarDB',
+      url,
+      fields: pageFields,
+    })
+    expect(sections.map(({ section }) => section)).toEqual(['Switches and sensing', 'Connectivity'])
+    expect(values(sections)).toEqual({
+      'Actuation point': '0.1 mm',
+      'Rapid trigger': 'Yes',
+      'Rapid trigger sensitivity': '0.01 mm',
+      'Polling rate, wired': '8,000 Hz',
+    })
   })
 })
