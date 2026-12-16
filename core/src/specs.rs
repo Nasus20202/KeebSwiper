@@ -146,7 +146,7 @@ fn build_price(text: &str) -> Option<u32> {
         })
 }
 
-fn labeled_fields(text: &str) -> Vec<(String, &str)> {
+fn labeled_fields(text: &str, title: bool) -> Vec<(String, &str)> {
     static LABEL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             r"(?i)\b(keyboard(?: brand| model)?|board|kit|brand|model|",
@@ -156,7 +156,18 @@ fn labeled_fields(text: &str) -> Vec<(String, &str)> {
         ))
         .unwrap()
     });
-    let mut labels = LABEL.captures_iter(text).peekable();
+    let mut labels = LABEL
+        .captures_iter(text)
+        .filter(|label| {
+            !title
+                || text[..label.get(0).unwrap().start()]
+                    .rsplit(['\n', '|', ';'])
+                    .next()
+                    .is_some_and(|prefix| {
+                        prefix.trim_matches([' ', '\t', '>', '*', '-']).is_empty()
+                    })
+        })
+        .peekable();
     let mut fields = Vec::new();
     while let Some(label) = labels.next() {
         let start = label.get(0).unwrap().end();
@@ -175,21 +186,36 @@ fn labeled_fields(text: &str) -> Vec<(String, &str)> {
     fields
 }
 
-pub fn extract_specs(post: &PostText) -> Specs {
-    let text = [&post.title, &post.selftext, &post.description, &post.flair]
-        .map(|value| value.replace("**", "").replace("__", ""))
-        .join("\n");
-    let fields = labeled_fields(&text);
-    let field = |names: &[&str]| {
-        fields
-            .iter()
-            .find_map(|(label, value)| names.contains(&label.as_str()).then_some(*value))
-    };
-    let board = stated(field(&["keyboard", "keyboard model", "board", "kit"])).or_else(|| {
-        let brand = stated(field(&["keyboard brand", "brand"]))?;
-        let model = stated(field(&["model"]))?;
+fn field_value<'a>(fields: &[(String, &'a str)], names: &[&str]) -> Option<&'a str> {
+    fields
+        .iter()
+        .find_map(|(label, value)| names.contains(&label.as_str()).then_some(*value))
+}
+
+fn labeled_board(fields: &[(String, &str)]) -> Option<String> {
+    stated(field_value(
+        fields,
+        &["keyboard", "keyboard model", "board", "kit"],
+    ))
+    .or_else(|| {
+        let brand = stated(field_value(fields, &["keyboard brand", "brand"]))?;
+        let model = stated(field_value(fields, &["model"]))?;
         Some(format!("{brand} {model}"))
-    });
+    })
+}
+
+pub fn extract_specs(post: &PostText) -> Specs {
+    let strip_markup = |value: &str| value.replace("**", "").replace("__", "");
+    let title = strip_markup(&post.title);
+    let body = [&post.selftext, &post.description, &post.flair]
+        .map(|value| strip_markup(value))
+        .join("\n");
+    let text = format!("{title}\n{body}");
+    let fields = labeled_fields(&body, false);
+    let title_fields = labeled_fields(&title, true);
+    let field =
+        |names: &[&str]| field_value(&fields, names).or_else(|| field_value(&title_fields, names));
+    let board = labeled_board(&fields).or_else(|| labeled_board(&title_fields));
     let layout = sized_layout(&text)
         .or_else(|| {
             capture!(
@@ -299,6 +325,29 @@ pub fn extract_specs(post: &PostText) -> Specs {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn prefers_explicit_body_and_flair_over_title_labels() {
+        let mut post = PostText {
+            title: "My first custom keyboard: sound test".into(),
+            ..Default::default()
+        };
+        assert_eq!(extract_specs(&post).board, None);
+        post.selftext = "Board: Keychron Q1 HE".into();
+        assert_eq!(
+            extract_specs(&post).board.as_deref(),
+            Some("Keychron Q1 HE")
+        );
+        post.title = "Keyboard: Old Board".into();
+        post.selftext.clear();
+        post.flair = "Brand: Keychron | Model: Q1 HE".into();
+        assert_eq!(
+            extract_specs(&post).board.as_deref(),
+            Some("Keychron Q1 HE")
+        );
+        post.flair.clear();
+        assert_eq!(extract_specs(&post).board.as_deref(), Some("Old Board"));
+    }
+
     #[test]
     fn separates_inline_spec_fields() {
         for separator in [" | ", "; ", " "] {
