@@ -22,11 +22,27 @@ export function readProfile(storage?: Pick<Storage, 'getItem'>): LocalProfile {
 
 export function writeProfile(profile: LocalProfile, storage?: Pick<Storage, 'setItem'>): boolean {
   try {
-    ;(storage ?? globalThis.localStorage).setItem(STORAGE_KEY, JSON.stringify(profile))
+    const target = storage ?? globalThis.localStorage
+    target.setItem(STORAGE_KEY, JSON.stringify(profile))
     return true
   } catch {
     return false
   }
+}
+
+export function updateProfile(current: LocalProfile, change: (profile: LocalProfile) => LocalProfile,
+  storage?: Pick<Storage, 'getItem' | 'setItem'>) {
+  let target
+  let latest = current
+  try {
+    target = storage ?? globalThis.localStorage
+    const json = target.getItem(STORAGE_KEY)
+    if (json) latest = { ...current, ...JSON.parse(json) }
+  } catch {
+    target = undefined
+  }
+  const profile = change(latest)
+  return { profile, persistent: target ? writeProfile(profile, target) : false }
 }
 
 export function addVote(votes: Vote[], vote: Vote) {

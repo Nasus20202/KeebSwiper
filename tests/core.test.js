@@ -5,7 +5,7 @@ import { defaultFilters, matches } from '../src/domain'
 import { initSync } from '../src/engine/generated/keeb_engine.js'
 import { learn } from '../src/engine/model'
 import { swipeGesture } from '../src/gestures'
-import { addVote, readProfile, writeProfile } from '../src/persistence'
+import { addVote, readProfile, updateProfile, writeProfile } from '../src/persistence'
 import { clipFromLink, defaultSources, fetchFeed, parseRedditPosts } from '../src/sources'
 
 describe('the deck', () => {
@@ -22,6 +22,16 @@ describe('the deck', () => {
       if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor)
       else delete globalThis.localStorage
     }
+  })
+
+  it('applies settings to the latest saved votes, not the stale tab snapshot', () => {
+    let value
+    const storage = { getItem: () => value, setItem: (_, next) => { value = next } }
+    const stale = readProfile(storage)
+    const vote = { build: catalog[0], reaction: 'like' }
+    updateProfile(stale, profile => ({ ...profile, votes: [vote] }), storage)
+    updateProfile(stale, profile => ({ ...profile, autoSound: false }), storage)
+    expect(readProfile(storage)).toMatchObject({ votes: [vote], autoSound: false })
   })
 
   it('gives each direction a distinct action and ignores taps', () => {

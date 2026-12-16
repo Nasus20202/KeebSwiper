@@ -7,7 +7,7 @@ import { matches, type Build, type Filters, type Profile, type Reaction } from '
 import { learn, loadEngine } from './engine/model'
 import type { Gesture } from './gestures'
 import { Detail, FilterPanel, Likes, ProfilePanel, Suggestions } from './Panels'
-import { addVote, readProfile, writeProfile } from './persistence'
+import { addVote, readProfile, updateProfile, type LocalProfile } from './persistence'
 import { fetchFeed, type Feed, type SourcesConfig } from './sources'
 import './styles.css'
 
@@ -35,8 +35,14 @@ function App() {
   const main = useRef<HTMLElement>(null)
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const lastVote = useRef(0)
+  const currentProfile = useRef(profile)
 
-  useEffect(() => { setPersistent(writeProfile(profile)) }, [profile])
+  function changeProfile(change: (profile: LocalProfile) => LocalProfile) {
+    const result = updateProfile(currentProfile.current, change)
+    currentProfile.current = result.profile
+    setProfile(result.profile)
+    setPersistent(result.persistent)
+  }
 
   const sourceSettings = profile.sources
   useEffect(() => {
@@ -93,7 +99,7 @@ function App() {
     const now = performance.now()
     if (now - lastVote.current < 325 && lastVote.current !== 0) return
     lastVote.current = now
-    setProfile(previous => ({ ...previous, votes: addVote(previous.votes, { build, reaction }) }))
+    changeProfile(previous => ({ ...previous, votes: addVote(previous.votes, { build, reaction }) }))
     setCurrentId(deck[deck.indexOf(build) + 1]?.id)
     setDetail(undefined)
     announce({ reject: 'Passed', like: 'Added to My likes', superLike: 'Super liked ★' }[reaction])
@@ -109,13 +115,13 @@ function App() {
     const previous = votes.at(-1)
     if (!previous) return
     lastVote.current = 0
-    setProfile(state => ({ ...state, votes: state.votes.slice(0, -1) }))
+    changeProfile(state => ({ ...state, votes: state.votes.filter(vote => vote.build.id !== previous.build.id) }))
     setCurrentId(previous.build.id)
     announce('Last swipe undone')
   }
 
   function apply(next: Filters, sources: SourcesConfig) {
-    setProfile(previous => ({ ...previous, filters: next, sources }))
+    changeProfile(previous => ({ ...previous, filters: next, sources }))
     setCurrentId(undefined)
     setRefresh(value => value + 1)
     select('Swipe')
@@ -137,12 +143,12 @@ function App() {
             : tab === 'My likes' ? <Likes votes={votes} open={setDetail} />
               : tab === 'Suggestions' ? <Suggestions model={model} modelError={modelError} voted={votes.length > 0}
                 available={catalog.filter(build => matches(build, { ...filters, catalog: true }))} saved={profile.saved} open={setDetail}
-                save={id => setProfile(previous => ({ ...previous,
+                save={id => changeProfile(previous => ({ ...previous,
                   saved: previous.saved.includes(id) ? previous.saved.filter(item => item !== id) : [...previous.saved, id],
                 }))} />
                 : <ProfilePanel votes={votes} model={model} autoSound={profile.autoSound}
-                  setAutoSound={autoSound => setProfile(previous => ({ ...previous, autoSound }))}
-                  reset={() => { setCurrentId(undefined); setProfile(previous => ({ ...previous, votes: [], saved: [] })); announce('Taste profile reset') }} />}
+                  setAutoSound={autoSound => changeProfile(previous => ({ ...previous, autoSound }))}
+                  reset={() => { setCurrentId(undefined); changeProfile(previous => ({ ...previous, votes: [], saved: [] })); announce('Taste profile reset') }} />}
     </main>
     {detail && tab === 'Swipe' && <div className="detail-actions"><Actions vote={reaction => vote(detail, reaction)} /></div>}
     <nav className="bottom" aria-label="Main navigation">
