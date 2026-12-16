@@ -859,6 +859,23 @@ describe('configured sources', () => {
           id: 'reddit:fixturepreview',
           media: { type: 'image', url: 'https://preview.redd.it/fixture-preview.jpeg?width=640&format=pjpg' },
         },
+        {
+          id: 'reddit:fixturephotos',
+          board: 'Keychron Q1 HE',
+          switches: 'Oil King',
+          media: {
+            type: 'gallery',
+            urls: ['https://preview.redd.it/fixture-first.jpeg', 'https://preview.redd.it/fixture-second.jpeg'],
+          },
+        },
+        {
+          id: 'reddit:fixturevideo',
+          media: {
+            type: 'video',
+            url: 'https://v.redd.it/fixturevideo/CMAF/480.mp4',
+            hls: 'https://v.redd.it/fixturevideo/HLSPlaylist.m3u8',
+          },
+        },
       ])
       expect(feed.more).toBeUndefined()
     } finally {

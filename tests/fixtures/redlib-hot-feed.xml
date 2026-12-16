@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0">
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
   <channel>
     <title>MechanicalKeyboards</title>
     <item>
@@ -16,6 +16,26 @@
     <item>
       <title>Unconfigured host</title>
       <link>https://unconfigured.example/r/MechanicalKeyboards/comments/fixturebad/</link>
+    </item>
+    <item>
+      <title>Fixture photo set</title>
+      <link>https://redlib.hbubli.cc/r/MechanicalKeyboards/comments/fixturephotos/fixture_photo_set/</link>
+      <description>Redlib gallery post</description>
+      <enclosure url="https://redlib.hbubli.cc/preview/pre/fixture-first.jpeg" length="0" type="image/jpeg" />
+      <content:encoded><![CDATA[
+        <p>Board: Keychron Q1 HE</p><p>Switches: Oil King</p>
+        <a href="https://redlib.hbubli.cc/preview/pre/fixture-first.jpeg"><img src="https://redlib.hbubli.cc/preview/pre/fixture-first.jpeg" /></a>
+        <img src="https://redlib.hbubli.cc/preview/pre/fixture-second.jpeg" />
+      ]]></content:encoded>
+    </item>
+    <item>
+      <title>Fixture switch sound</title>
+      <link>https://redlib.hbubli.cc/r/MechanicalKeyboards/comments/fixturevideo/fixture_switch_sound/</link>
+      <description>Redlib video post</description>
+      <enclosure url="https://redlib.hbubli.cc/preview/pre/fixture-poster.jpeg" length="0" type="image/jpeg" />
+      <content:encoded><![CDATA[
+        <video controls="controls"><source src="https://redlib.hbubli.cc/vid/fixturevideo/CMAF/480.mp4" type="video/mp4" /></video>
+      ]]></content:encoded>
     </item>
   </channel>
 </rss>

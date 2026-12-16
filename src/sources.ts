@@ -216,7 +216,11 @@ export function parseRedditFeed(xml: string, subreddit: string, mirrorHost?: str
     const post = redditPermalink(href ?? undefined, mirrorHost)
     const title = child('title')?.textContent?.trim()
     if (!post || !title) return []
-    const html = child('content')?.textContent || child('description')?.textContent || ''
+    const html =
+      entry.getElementsByTagNameNS('http://purl.org/rss/1.0/modules/content/', 'encoded')[0]?.textContent?.trim() ||
+      child('content')?.textContent ||
+      child('description')?.textContent ||
+      ''
     return [
       {
         ...post,
