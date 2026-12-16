@@ -22,7 +22,7 @@ cargo fmt --all --check
 cargo test --locked -p keeb-engine
 npm test
 npm run build
-npm run tauri -- android init --ci --skip-targets-install
+npm run android:init
 test -f src-tauri/gen/android/app/src/main/AndroidManifest.xml
 npm run icons
 cargo clippy --locked --workspace --all-targets -- -D warnings

@@ -18,6 +18,7 @@
     "test": "npm run engine && vitest run",
     "preview": "vite preview --host 0.0.0.0",
     "icons": "tauri icon design/icon.svg",
+    "android:init": "npm run tauri -- android init --ci --skip-targets-install && node scripts/prepare-android.mjs",
     "pretauri": "npm run icons",
     "tauri": "tauri"
   },

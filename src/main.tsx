@@ -14,6 +14,7 @@ import { MainNavigation, type Screen } from './MainNavigation'
 import { backDestination } from './navigation'
 import { Detail, FilterPanel, Likes, ProfilePanel, Suggestions } from './Panels'
 import { addVote, rateCatalogItem, readProfile, undoVote, updateProfile, type ProfileChange } from './persistence'
+import { discoveryRelevance, relevantBuilds } from './relevance'
 import {
   fetchFeed,
   learnedQuery,
@@ -77,10 +78,9 @@ function App() {
   const sourceSettings = profile.sources
   useEffect(() => {
     let active = true
-    void loadCatalog()
-      .then((items) => {
-        if (active) setCatalog(items)
-      })
+    void loadCatalog((items) => {
+      if (active) setCatalog(items)
+    })
       .catch(() => {})
       .finally(() => {
         if (active) setCatalogLoading(false)
@@ -164,12 +164,17 @@ function App() {
     () => mixBuilds(searchFeed.builds, discovered, feed.builds).map(enrich),
     [searchFeed, discovered, feed, enrich],
   )
-  const available = useMemo(
+  const eligible = useMemo(
     () => liveBuilds.filter((build) => sourceIncludesBuild(sourceSettings, build) && matches(build, filters)),
     [liveBuilds, sourceSettings, filters],
   )
+  const relevance = useMemo(() => discoveryRelevance(catalog), [catalog])
+  const available = useMemo(() => relevantBuilds(eligible, relevance), [eligible, relevance])
   const manualResults = manualQuery
-    ? available.filter((build) => searchFeed.builds.some((result) => result.id === build.id))
+    ? relevantBuilds(
+        eligible.filter((build) => searchFeed.builds.some((result) => result.id === build.id)),
+        relevance,
+      )
     : undefined
   useEffect(() => {
     let canceled = false
@@ -236,13 +241,17 @@ function App() {
 
   const history = new Set(votes.map((vote) => vote.build.id))
   const lastSwipe = votes.filter((vote) => vote.build.source !== 'Catalog').at(-1)
-  const deck = available.filter((build) => !history.has(build.id))
+  const deck = relevantBuilds(
+    eligible.filter((build) => !history.has(build.id)),
+    relevance,
+  )
   const savedCard = profile.deck.active && enrich(profile.deck.active)
   const canRestore =
     savedCard &&
     sourceIncludesBuild(sourceSettings, savedCard) &&
     !history.has(savedCard.id) &&
-    matches(savedCard, filters)
+    matches(savedCard, filters) &&
+    (deck.some((build) => build.id === savedCard.id) || (loading && relevance(savedCard) >= 2))
   const current =
     deck.find((build) => build.id === currentId) ??
     (canRestore ? savedCard : undefined) ??

@@ -249,7 +249,7 @@ fn keylabdb_request(url: &reqwest::Url, path: &[&str]) -> bool {
         return false;
     }
     let mut query = url.query_pairs();
-    matches!(query.next(), Some((key, value)) if key == "page" && value.parse::<u16>().is_ok_and(|page| (1..=500).contains(&page)))
+    matches!(query.next(), Some((key, value)) if key == "page" && value.parse::<u32>().is_ok_and(|page| page > 0))
         && matches!(query.next(), Some((key, value)) if key == "limit" && value == "20")
         && matches!(query.next(), Some((key, value)) if key == "sortBy" && value == "created_at")
         && matches!(query.next(), Some((key, value)) if key == "sortOrder" && value == "desc")

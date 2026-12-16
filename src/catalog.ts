@@ -17,8 +17,10 @@ export function filterCatalog(items: CatalogItem[], filters: Filters) {
 const keyboardb = 'https://keyboardb.com/keyboards'
 const keylabdb = 'https://www.keylabdb.com'
 const day = 24 * 60 * 60 * 1000
+const retryDelay = 10 * 60 * 1000
 type Row = Record<string, unknown>
-type Cache = { items: CatalogItem[]; expires: number; next?: number }
+type Cache = { items: CatalogItem[]; expires: number; next?: number; first?: number; complete?: boolean }
+type Refresh = Omit<Cache, 'expires'> & { retry?: boolean }
 const pending = new Map<string, Promise<CatalogItem[]>>()
 
 function row(value: unknown): Row {
@@ -102,8 +104,14 @@ export function parseKeyboarDB(html: string): CatalogItem[] {
 export function parseKeyLabDB(payload: unknown, endpoint: 'keyboards' | 'switches', page: number) {
   const data = row(payload)
   const pagination = row(data.pagination)
-  const count = typeof pagination.totalPages === 'number' ? Math.min(pagination.totalPages, 500) : 1
-  const next = count > page ? page + 1 : 1
+  const next =
+    typeof pagination.totalPages === 'number'
+      ? pagination.totalPages > page
+        ? page + 1
+        : undefined
+      : pagination.hasNext === true
+        ? page + 1
+        : undefined
   const items = rows(data[endpoint]).flatMap<CatalogItem>((entry) => {
     const identifier = spec(entry.id)
     const name = spec(entry.name)
@@ -161,34 +169,77 @@ export function parseKeyLabDB(payload: unknown, endpoint: 'keyboards' | 'switche
   return { items, next }
 }
 
-function cached(key: string, refresh: (last?: Cache) => Promise<Omit<Cache, 'expires'>>) {
+let database: Promise<IDBDatabase | undefined> | undefined
+
+function catalogDatabase() {
+  return (database ??= new Promise<IDBDatabase | undefined>((resolve) => {
+    if (typeof indexedDB === 'undefined') return resolve(undefined)
+    try {
+      const open = indexedDB.open('keebswiper-catalog', 1)
+      open.onupgradeneeded = () => open.result.createObjectStore('catalog')
+      open.onsuccess = () => resolve(open.result)
+      open.onerror = open.onblocked = () => resolve(undefined)
+    } catch {
+      resolve(undefined)
+    }
+  }))
+}
+
+async function catalogStorage(key: string, value?: Cache) {
+  const db = await catalogDatabase()
+  if (!db) return undefined
+  try {
+    return await new Promise<Cache | boolean | undefined>((resolve, reject) => {
+      const tx = db.transaction('catalog', value ? 'readwrite' : 'readonly')
+      const store = tx.objectStore('catalog')
+      const request = value ? store.put(value, key) : store.get(key)
+      tx.oncomplete = () => resolve(value ? true : request.result)
+      tx.onabort = tx.onerror = reject
+    })
+  } catch {
+    return undefined
+  }
+}
+
+function cached(
+  key: string,
+  refresh: (last: Cache | undefined, save: (result: Refresh) => Promise<CatalogItem[]>) => Promise<Refresh>,
+  paginated = false,
+) {
   const existing = pending.get(key)
   if (existing) return existing
   const storageKey = 'keebswiper.catalog.v3.' + key
-  let last: Cache | undefined
-  try {
-    for (const version of [3, 2, 1]) {
-      const stored = JSON.parse(localStorage.getItem('keebswiper.catalog.v' + version + '.' + key) || 'null')
-      if (!Array.isArray(stored?.items)) continue
-      last = { ...stored, items: normalizeCachedPrices(stored.items), expires: version === 3 ? stored.expires : 0 }
-      break
+  const request = (async () => {
+    const stored = await catalogStorage(storageKey)
+    let last = stored && typeof stored !== 'boolean' ? stored : undefined
+    if (!last) {
+      try {
+        for (const version of [3, 2, 1]) {
+          const older = JSON.parse(localStorage.getItem('keebswiper.catalog.v' + version + '.' + key) || 'null')
+          if (!Array.isArray(older?.items)) continue
+          last = { ...older, items: normalizeCachedPrices(older.items), expires: version === 3 ? older.expires : 0 }
+          break
+        }
+      } catch {
+        // Private storage can be unavailable.
+      }
     }
-  } catch {
-    // Private storage can be unavailable.
-  }
-  if (last && Date.now() < last.expires) return Promise.resolve(last.items)
-  const store = (value: Cache) => {
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(value))
-    } catch {
-      // Discovery still works without persistent storage.
+    if (last && (!paginated || last.complete !== undefined) && Date.now() < last.expires) return last.items
+    const save = async ({ retry, ...result }: Refresh) => {
+      const value = { ...result, expires: Date.now() + (retry ? retryDelay : result.complete === false ? 0 : day) }
+      if (!(await catalogStorage(storageKey, value))) {
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(value))
+        } catch {
+          // Discovery still works without persistent storage.
+        }
+      }
+      return value.items
     }
-    return value.items
-  }
-  const request = refresh(last)
-    .then((result) => store({ ...result, expires: Date.now() + day }))
-    .catch(() => store({ items: last?.items ?? [], next: last?.next, expires: Date.now() + 10 * 60 * 1000 }))
-    .finally(() => pending.delete(key))
+    return save(
+      await refresh(last, save).catch((): Refresh => ({ ...(last ?? { items: [] }), complete: false, retry: true })),
+    )
+  })().finally(() => pending.delete(key))
   pending.set(key, request)
   return request
 }
@@ -200,26 +251,53 @@ function normalizeCachedPrices(items: CatalogItem[]) {
   })
 }
 
-export async function loadCatalog(): Promise<CatalogItem[]> {
+export async function loadCatalog(onProgress?: (items: CatalogItem[]) => void): Promise<CatalogItem[]> {
   if (!isTauri()) return []
   const request = (url: string) => invoke<string>('source_request', { url })
-  const keylabPage = (endpoint: 'keyboards' | 'switches') =>
-    cached('keylabdb-' + endpoint, async (last) => {
-      const page = last?.next ?? 1
-      const url = `${keylabdb}/api/${endpoint}?page=${page}&limit=20&sortBy=created_at&sortOrder=desc`
-      const result = parseKeyLabDB(JSON.parse(await request(url)), endpoint, page)
-      if (!result.items.length) throw new Error('Empty KeyLabDB catalog page')
-      const merged = new Map([...(last?.items ?? []), ...result.items].map((item) => [item.id, item]))
-      return { items: [...merged.values()].slice(-300), next: result.next }
-    })
-  const groups = await Promise.all([
-    cached('keyboardb', async () => {
-      const items = parseKeyboarDB(await request(keyboardb))
-      if (!items.length) throw new Error('Empty KeyboarDB catalog')
-      return { items }
-    }),
-    keylabPage('keyboards'),
-    keylabPage('switches'),
+  const keylabPages = (endpoint: 'keyboards' | 'switches') =>
+    cached(
+      'keylabdb-' + endpoint,
+      async (last, save) => {
+        let page = last?.next ?? 1
+        const first = last?.first ?? page
+        const merged = new Map((last?.items ?? []).map((item) => [item.id, item]))
+        for (let fetched = 1; ; fetched++) {
+          try {
+            const url = `${keylabdb}/api/${endpoint}?page=${page}&limit=20&sortBy=created_at&sortOrder=desc`
+            const payload = JSON.parse(await request(url))
+            if (!Array.isArray(payload?.[endpoint])) throw new Error('Invalid KeyLabDB catalog page')
+            const { items, next } = parseKeyLabDB(payload, endpoint, page)
+            if (!items.length && next) throw new Error('Empty KeyLabDB catalog page')
+            for (const item of items) merged.set(item.id, item)
+            if (page < first && next === first) break
+            if (next) page = next
+            else if (page >= first && first > 1) page = 1
+            else break
+            if (fetched % 5 === 0) await save({ items: [...merged.values()], next: page, first, complete: false })
+            await new Promise((resolve) => setTimeout(resolve, 250))
+          } catch {
+            return { items: [...merged.values()], next: page, first, complete: false, retry: true }
+          }
+        }
+        return { items: [...merged.values()], complete: true }
+      },
+      true,
+    )
+  const groups: CatalogItem[][] = [[], [], []]
+  const report = async (index: number, request: Promise<CatalogItem[]>) => {
+    groups[index] = await request
+    onProgress?.(groups.flat())
+  }
+  await Promise.all([
+    report(
+      0,
+      cached('keyboardb', async () => {
+        const items = parseKeyboarDB(await request(keyboardb))
+        if (!items.length) throw new Error('Empty KeyboarDB catalog')
+        return { items }
+      }),
+    ),
+    report(1, keylabPages('keyboards')).then(() => report(2, keylabPages('switches'))),
   ])
   return groups.flat()
 }
@@ -234,13 +312,13 @@ function normalize(value: string) {
     .replace(/\bfullsize\b/g, 'full size')
 }
 
-function indexItems(items: CatalogItem[], kind: CatalogItem['kind']) {
+function indexItems(items: CatalogItem[], kind: CatalogItem['kind'], matchModelCodes = false) {
   const records = new Map<string, Set<CatalogItem>>()
   for (const item of items) {
     if (item.kind !== kind) continue
     for (const name of [item.name, ...(item.aliases ?? [])]) {
       const key = normalize(name)
-      if (!key.includes(' ')) continue
+      if (!key.includes(' ') && !(matchModelCodes && /^(?=.{4,}$)(?=.*[a-z])(?=.*[0-9])[a-z0-9]+$/.test(key))) continue
       const group = records.get(key) ?? new Set<CatalogItem>()
       group.add(item)
       records.set(key, group)
@@ -252,6 +330,20 @@ function indexItems(items: CatalogItem[], kind: CatalogItem['kind']) {
 function unambiguous(items?: Set<CatalogItem>) {
   if (!items || new Set([...items].map((item) => item.credit)).size !== items.size) return []
   return [...items]
+}
+
+function fromText(text: string, index: Map<string, Set<CatalogItem>>) {
+  const padded = ' ' + normalize(text) + ' '
+  const names = [...index.keys()].filter((name) => padded.includes(' ' + name + ' '))
+  const longest = names.filter(
+    (name) => !names.some((other) => name !== other && (' ' + other + ' ').includes(' ' + name + ' ')),
+  )
+  return longest.length === 1 ? unambiguous(index.get(longest[0])) : []
+}
+
+export function catalogTitleMatcher(items: CatalogItem[]) {
+  const boards = indexItems(items, 'keyboard', true)
+  return (title: string) => fromText(title, boards).length > 0
 }
 
 const boardFields = [
@@ -269,14 +361,6 @@ export function catalogEnricher(items: CatalogItem[]) {
   const boards = indexItems(items, 'keyboard')
   const switches = indexItems(items, 'switch')
   return (build: Build): Build => {
-    const fromText = (text: string, index: Map<string, Set<CatalogItem>>) => {
-      const padded = ' ' + normalize(text) + ' '
-      const names = [...index.keys()].filter((name) => padded.includes(' ' + name + ' '))
-      const longest = names.filter(
-        (name) => !names.some((other) => name !== other && (' ' + other + ' ').includes(' ' + name + ' ')),
-      )
-      return longest.length === 1 ? unambiguous(index.get(longest[0])) : []
-    }
     const title = build.name.split(/\b(?:from|replaced|replacing)\s+my\s+old\s+/i)[0]
     const board = build.board ? unambiguous(boards.get(normalize(build.board))) : fromText(title, boards)
     const names = build.switches?.split(/[|;,]/) ?? []

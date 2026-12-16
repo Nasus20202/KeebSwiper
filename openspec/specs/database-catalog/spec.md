@@ -47,3 +47,12 @@ The app SHALL correlate posts and videos with normalized board and switch names.
 
 - **WHEN** a native Details view resolves a board to an exact KeyboarDB product page
 - **THEN** it shows the retrieved product-page spec rows as a separate section and caches the lookup on-device.
+
+### Requirement: Complete KeyLabDB pagination
+
+Desktop and mobile SHALL fetch successive KeyLabDB keyboard and switch pages with bounded request pacing through the final advertised page, without a per-category entry cap.
+
+#### Scenario: Paging is interrupted
+
+- **WHEN** a page fails after earlier pages were fetched
+- **THEN** the app keeps the fetched and previously cached entries, saves the failed page as the next cursor, and resumes from it after a retry delay.

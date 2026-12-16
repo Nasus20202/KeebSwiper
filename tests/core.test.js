@@ -14,6 +14,7 @@ import { fillBoardSpecs, lookupBoard, parseBoardPage } from '../src/keyboardDb'
 import { Media } from '../src/Media'
 import { ProfilePanel, Suggestions } from '../src/Panels'
 import { addVote, readProfile, undoVote, updateProfile, writeProfile } from '../src/persistence'
+import { discoveryRelevance, relevantBuilds } from '../src/relevance'
 import {
   defaultSources,
   fetchFeed,
@@ -483,6 +484,50 @@ describe('the deck', () => {
 })
 
 describe('configured sources', () => {
+  it('prefers actual keyboard models, accepts keyboard Shorts and excludes Reddit noise even in a short deck', () => {
+    const fixture = readFileSync(new URL('./fixtures/youtube-innertube-shorts.json', import.meta.url), 'utf8')
+    const [short] = parseInnerTubeShorts(JSON.parse(fixture)).builds
+    const [unrelatedShort] = parseInnerTubeShorts(
+      JSON.parse(fixture.replace('Keyboard sound comparison', 'My gaming desk tour')),
+    ).builds
+    const catalog = parseKeyboarDB(
+      '<script type="application/json" id="kb-data">[{"id":"fixture","n":"Fixture 75"}]</script>',
+    )
+    const titles = [
+      ['model', 'My Fixture 75 desk setup'],
+      ['desk', 'My keyboard desk setup'],
+      ['sale', 'Fixture 75 for sale'],
+      ['question', 'Should I buy a Fixture 75?'],
+      ['meme', 'When you buy another keyboard', 'Meme'],
+      ['description', 'My new gear'],
+      ['weak', 'It sounds so thocky'],
+    ]
+    const reddit = parseRedditPosts(
+      {
+        data: {
+          children: titles.map(([id, title, link_flair_text]) => ({
+            data: {
+              id,
+              title,
+              link_flair_text,
+              selftext: 'Fixture 75 mechanical keyboard',
+              permalink: `/r/MechanicalKeyboards/comments/${id}/`,
+            },
+          })),
+        },
+      },
+      'MechanicalKeyboards',
+    )
+    const relevance = discoveryRelevance(catalog)
+    expect(relevantBuilds([short, ...reddit, unrelatedShort], relevance).map(({ id }) => id)).toEqual([
+      'reddit:model',
+      short.id,
+      'reddit:weak',
+    ])
+    const strong = Array.from({ length: 6 }, (_, i) => ({ ...short, id: `short-${i}` }))
+    expect(relevantBuilds([...strong, ...reddit], relevance)).toEqual([reddit[0], ...strong])
+  })
+
   it('loads and paginates native InnerTube Shorts, preserving available metadata', async () => {
     const fixture = readFileSync(new URL('./fixtures/youtube-innertube-shorts.json', import.meta.url), 'utf8')
     const [short] = parseInnerTubeShorts(JSON.parse(fixture)).builds
