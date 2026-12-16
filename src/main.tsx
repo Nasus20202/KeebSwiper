@@ -6,7 +6,7 @@ import { matches, type Build, type Filters, type Profile, type Reaction } from '
 import { learn, loadEngine } from './engine/model'
 import type { Gesture } from './gestures'
 import { Detail, FilterPanel, Likes, ProfilePanel, Suggestions } from './Panels'
-import { addVote, readProfile, updateProfile, type ProfileChange } from './persistence'
+import { addVote, readProfile, undoVote, updateProfile, type ProfileChange } from './persistence'
 import { fetchFeed, learnedQuery, mixBuilds, pagingTarget, type Feed, type SourcesConfig } from './sources'
 import './styles.css'
 
@@ -25,7 +25,6 @@ function App() {
   const [tab, setTab] = useState<Tab>('Swipe')
   const [detail, setDetail] = useState<Build>()
   const [currentId, setCurrentId] = useState<string>()
-  const [restored, setRestored] = useState<Build>()
   const [progress, setProgress] = useState(0)
   const [feed, setFeed] = useState<Feed>({ builds: [], notes: {} })
   const [searchFeed, setSearchFeed] = useState<Feed>({ builds: [], notes: {} })
@@ -51,6 +50,7 @@ function App() {
     currentProfile.current = result.profile
     setProfile(result.profile)
     setPersistent(result.persistent)
+    return result.profile
   }
 
   const sourceSettings = profile.sources
@@ -108,19 +108,19 @@ function App() {
   const deck = available.filter(build => !history.has(build.id))
   const savedCard = profile.deck.active
   const canRestore = savedCard && sourceSettings[savedCard.source]?.enabled && !history.has(savedCard.id) && matches(savedCard, filters)
-  const current = restored ?? deck.find(build => build.id === currentId) ?? (canRestore ? savedCard : undefined)
+  const current = deck.find(build => build.id === currentId) ?? (canRestore ? savedCard : undefined)
     ?? deck.find(build => !profile.deck.seen.includes(build.id)) ?? deck[0]
   const liveCount = feed.builds.length + searchFeed.builds.length
   const deckStatus = modelError ? 'The on-device engine could not start. Reload the app to try again.'
     : liveCount ? undefined : Object.values({ ...feed.notes, ...searchFeed.notes }).join(' ') || 'Turn on a source to discover keyboards.'
 
   useEffect(() => {
-    if (!current || restored || current.id === profile.deck.active?.id) return
+    if (!current || current.id === profile.deck.active?.id) return
     changeProfile(state => ({ ...state, deck: {
       active: current,
       seen: [...new Set([...state.deck.seen, current.id])].slice(-500),
     } }))
-  }, [current, restored, profile.deck.active?.id])
+  }, [current, profile.deck.active?.id])
 
   useEffect(() => { setPages(0) }, [sourceSettings, refresh, query])
   const target = pagingTarget(deck.length, manualResults?.length, feed, searchFeed)
@@ -171,7 +171,6 @@ function App() {
     changeProfile(previous => ({ ...previous, votes: addVote(previous.votes, { build, reaction }), deck: {
       active: following, seen: [...new Set([...previous.deck.seen, build.id])].slice(-500),
     } }))
-    setRestored(undefined)
     setProgress(count => count + 1)
     setCurrentId(following?.id)
     setDetail(undefined)
@@ -190,9 +189,11 @@ function App() {
   function undo() {
     const previous = votes.at(-1)
     if (!previous) return
-    changeProfile(state => ({ ...state, votes: state.votes.filter(vote => vote.build.id !== previous.build.id),
-      deck: { ...state.deck, active: previous.build } }))
-    setRestored(previous.build)
+    const result = changeProfile(state => undoVote(state, previous.build))
+    if (result.votes.some(vote => vote.build.id === previous.build.id)) {
+      announce('Allow this card in Filters and Sources before undoing')
+      return
+    }
     setProgress(count => Math.max(0, count - 1))
     setCurrentId(previous.build.id)
     announce('Last swipe undone')
@@ -200,7 +201,6 @@ function App() {
 
   function apply(next: Filters) {
     changeProfile(previous => ({ ...previous, filters: next, deck: { ...previous.deck, active: undefined } }))
-    setRestored(undefined)
     setCurrentId(undefined)
     setRefresh(value => value + 1)
     select('Swipe')
@@ -234,11 +234,10 @@ function App() {
                   sourceSettings={sourceSettings} notes={feed.notes} loading={loading}
                   saveSources={(sources: SourcesConfig) => {
                     changeProfile(previous => ({ ...previous, sources }))
-                    setRestored(undefined)
                     setRefresh(value => value + 1)
                   }}
                   setAutoSound={autoSound => changeProfile(previous => ({ ...previous, autoSound }))}
-                  reset={() => { setRestored(undefined); setProgress(0); setCurrentId(undefined); changeProfile(previous => ({ ...previous, votes: [], saved: [], deck: { seen: [] } })); announce('Taste profile reset') }} />}
+                  reset={() => { setProgress(0); setCurrentId(undefined); changeProfile(previous => ({ ...previous, votes: [], saved: [], deck: { seen: [] } })); announce('Taste profile reset') }} />}
     </main>
     {detail && tab === 'Swipe' && <div className="detail-actions"><Actions vote={reaction => vote(detail, reaction)} /></div>}
     <nav className="bottom" aria-label="Main navigation">

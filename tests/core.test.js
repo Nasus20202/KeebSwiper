@@ -8,7 +8,7 @@ import { initSync } from '../src/engine/generated/keeb_engine.js'
 import { learn } from '../src/engine/model'
 import { swipeGesture } from '../src/gestures'
 import { Suggestions } from '../src/Panels'
-import { addVote, readProfile, updateProfile, writeProfile } from '../src/persistence'
+import { addVote, readProfile, undoVote, updateProfile, writeProfile } from '../src/persistence'
 import { defaultSources, fetchFeed, learnedQuery, pagingTarget, parseRedditPosts, parseYouTubeShorts } from '../src/sources'
 
 const builds = [
@@ -119,6 +119,15 @@ describe('the deck', () => {
     const deck = { active: builds[1], seen: [builds[0].id, builds[1].id] }
     updateProfile(readProfile(storage), profile => ({ ...profile, deck }), storage)
     expect(readProfile(storage).deck).toEqual(deck)
+  })
+
+  it('keeps the vote when undo cannot restore the filtered card', () => {
+    const profile = readProfile({ getItem: () => null })
+    profile.votes = [{ build: builds[0], reaction: 'superLike' }]
+    profile.filters.max = 50
+    expect(undoVote(profile, builds[0])).toBe(profile)
+    profile.filters.max = 150
+    expect(undoVote(profile, builds[0])).toMatchObject({ votes: [], deck: { active: builds[0] } })
   })
 
   it('filters both properties of silent linear switches and excludes static galleries from playable media', () => {
