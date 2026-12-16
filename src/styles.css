@@ -1,4 +1,5 @@
 :root {
+  view-transition-name: none;
   color-scheme: dark;
   font-family:
     Inter,
@@ -130,6 +131,7 @@ small {
   color: var(--muted);
 }
 main {
+  view-transition-name: keeb-page;
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -138,6 +140,31 @@ main {
 }
 .deck-main {
   overflow: hidden;
+}
+::view-transition {
+  pointer-events: none;
+}
+::view-transition-group(keeb-page) {
+  animation-duration: 190ms;
+  overflow: clip;
+}
+::view-transition-old(keeb-page) {
+  animation: page-exit 160ms ease-in both;
+}
+::view-transition-new(keeb-page) {
+  animation: page-enter 190ms ease-out both;
+}
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+@keyframes page-exit {
+  to {
+    opacity: 0;
+    translate: 0 -6px;
+  }
 }
 .bottom {
   flex: none;
@@ -158,6 +185,7 @@ main {
   color: var(--muted);
   font-size: clamp(10px, 2.9vw, 12px);
   font-weight: 650;
+  transition: color 160ms ease;
 }
 .bottom button[aria-current] {
   color: var(--accent);
@@ -216,6 +244,16 @@ main {
   background: var(--surface);
   touch-action: none;
   user-select: none;
+  animation: card-enter 160ms ease-out;
+}
+.swipe-card:active {
+  animation: none;
+}
+@keyframes card-enter {
+  from {
+    opacity: 0.72;
+    translate: 0 6px;
+  }
 }
 .swipe-card .media {
   position: absolute;
@@ -625,6 +663,9 @@ input[type='range'] {
   border: 1px solid #656572;
   border-radius: 20px;
   cursor: pointer;
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease;
 }
 .switch-row input::before {
   content: '';
@@ -634,6 +675,7 @@ input[type='range'] {
   margin: 2.5px;
   border-radius: 50%;
   background: #fff;
+  transition: transform 180ms ease;
 }
 .switch-row input:checked {
   background: #d7255e;
@@ -720,6 +762,19 @@ input[type='range'] {
 .button[aria-pressed='true'] {
   border-color: #a23f5a;
   color: #ff9db7;
+}
+:is(.button, button.chip, .icon-button, .details-button) {
+  transition:
+    filter 150ms ease,
+    scale 150ms ease;
+}
+:is(.button, button.chip, .icon-button, .details-button):active:not(:disabled) {
+  scale: 0.97;
+}
+@media (hover: hover) {
+  :is(.button, button.chip, .icon-button, .details-button, .actions button):hover:not(:disabled) {
+    filter: brightness(1.16);
+  }
 }
 .empty {
   display: grid;
@@ -930,5 +985,6 @@ meter::-moz-meter-bar {
   *::before,
   *::after {
     transition: none !important;
+    animation: none !important;
   }
 }

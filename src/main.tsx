@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { Heart, Keyboard, Layers2, SlidersHorizontal, Sparkles, UserRound } from 'lucide-react'
 import { Actions, Deck } from './Deck'
@@ -17,6 +18,16 @@ import {
   type SourcesConfig,
 } from './sources'
 import './styles.css'
+
+const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches
+
+function transitionPage(update: () => void) {
+  if (typeof document.startViewTransition !== 'function' || reduceMotion()) {
+    update()
+    return
+  }
+  document.startViewTransition(() => flushSync(update))
+}
 
 const tabs = [
   ['Swipe', Layers2],
@@ -137,7 +148,21 @@ function App() {
   }, [votes, available])
 
   useLayoutEffect(() => {
-    if (main.current) main.current.scrollTop = 0
+    const page = main.current
+    if (!page) return
+    page.scrollTop = 0
+    if (typeof document.startViewTransition === 'function' || reduceMotion()) return
+    const animation = page.animate(
+      [
+        { opacity: 0.65, translate: '0 6px' },
+        { opacity: 1, translate: 'none' },
+      ],
+      {
+        duration: 190,
+        easing: 'ease-out',
+      },
+    )
+    return () => animation.cancel()
   }, [tab, detail])
   useEffect(() => () => clearTimeout(toastTimer.current), [])
 
@@ -227,8 +252,15 @@ function App() {
   function select(next: Tab) {
     clearTimeout(toastTimer.current)
     setToast('')
-    setDetail(undefined)
-    setTab(next)
+    if (next === tab && !detail) return
+    transitionPage(() => {
+      setDetail(undefined)
+      setTab(next)
+    })
+  }
+
+  function showDetails(build?: Build) {
+    transitionPage(() => setDetail(build))
   }
 
   function vote(build: Build, reaction: Reaction) {
@@ -244,7 +276,7 @@ function App() {
     }))
     setProgress((count) => count + 1)
     setCurrentId(following?.id)
-    setDetail(undefined)
+    if (detail) showDetails()
     announce({ reject: 'Passed', like: 'Added to My likes', superLike: 'Super liked ★' }[reaction])
   }
 
@@ -252,7 +284,7 @@ function App() {
     if (!current) return
     if (action === 'details') {
       wheelDetails.current = wheel ? performance.now() + 300 : 0
-      setDetail(current)
+      showDetails(current)
     } else vote(current, action)
   }
 
@@ -296,7 +328,7 @@ function App() {
       )}
       <main ref={main} className={isDeck ? 'deck-main' : undefined}>
         {detail ? (
-          <Detail build={detail} back={() => setDetail(undefined)} autoSound={profile.autoSound} />
+          <Detail build={detail} back={() => showDetails()} autoSound={profile.autoSound} />
         ) : tab === 'Swipe' ? (
           <Deck
             build={current}
@@ -315,7 +347,7 @@ function App() {
         ) : tab === 'Filters' ? (
           <FilterPanel filters={filters} apply={apply} />
         ) : tab === 'My likes' ? (
-          <Likes votes={votes} open={setDetail} />
+          <Likes votes={votes} open={showDetails} />
         ) : tab === 'Suggestions' ? (
           <Suggestions
             model={model}
@@ -323,7 +355,7 @@ function App() {
             voted={votes.length > 0}
             available={manualResults ?? available}
             saved={profile.saved}
-            open={setDetail}
+            open={showDetails}
             query={manualQuery}
             learned={learnedQuery(model?.affinities)}
             search={(value) => {
