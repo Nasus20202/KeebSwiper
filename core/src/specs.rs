@@ -57,16 +57,16 @@ fn canonical(value: &str) -> String {
     }
 }
 
+fn is_stated(value: &str) -> bool {
+    !value.is_empty()
+        && !matches!(
+            value.to_ascii_lowercase().as_str(),
+            "unknown" | "n/a" | "not listed" | "not specified" | "tbd" | "-" | "?"
+        )
+}
+
 fn stated(value: Option<&str>) -> Option<String> {
-    value
-        .filter(|value| {
-            !value.is_empty()
-                && !matches!(
-                    value.to_ascii_lowercase().as_str(),
-                    "unknown" | "n/a" | "not listed" | "not specified" | "?"
-                )
-        })
-        .map(str::to_owned)
+    value.filter(|value| is_stated(value)).map(str::to_owned)
 }
 
 fn sized_layout(text: &str) -> Option<&str> {
@@ -161,7 +161,7 @@ fn labeled_fields(text: &str, title: bool) -> Vec<(String, &str)> {
         .filter(|label| {
             !title
                 || text[..label.get(0).unwrap().start()]
-                    .rsplit(['\n', '|', ';'])
+                    .rsplit(['\n', '|', ';', ','])
                     .next()
                     .is_some_and(|prefix| {
                         prefix.trim_matches([' ', '\t', '>', '*', '-']).is_empty()
@@ -172,19 +172,27 @@ fn labeled_fields(text: &str, title: bool) -> Vec<(String, &str)> {
     while let Some(label) = labels.next() {
         let start = label.get(0).unwrap().end();
         let next = labels.peek().map(|next| next.get(0).unwrap().start());
-        let clause = &text[start..next.unwrap_or(text.len())];
-        let clause = if next.is_some() {
-            clause.trim_end().trim_end_matches(['|', ';'])
-        } else {
-            clause
-        };
-        let value = clause
-            .split(['\r', '\n', ','])
+        let label = label[1].to_ascii_lowercase();
+        let clause = text[start..next.unwrap_or(text.len())]
+            .split(['\r', '\n'])
             .next()
             .unwrap_or_default()
             .trim();
-        if !value.is_empty() && value.chars().count() <= 100 {
-            fields.push((label[1].to_ascii_lowercase(), value));
+        let value = if label == "switch type" {
+            if next.is_some() {
+                clause.trim_end_matches(['|', ';', ',']).trim_end()
+            } else {
+                clause
+            }
+        } else {
+            clause
+                .split(['|', ';', ','])
+                .next()
+                .unwrap_or_default()
+                .trim()
+        };
+        if is_stated(value) && value.chars().count() <= 100 {
+            fields.push((label, value));
         }
     }
     fields
@@ -329,6 +337,44 @@ pub fn extract_specs(post: &PostText) -> Specs {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn stops_scalar_specs_at_unlabeled_clauses() {
+        let specs = extract_specs(&PostText {
+            selftext: "Board: Keychron Q1 HE | Sound test".into(),
+            ..Default::default()
+        });
+        assert_eq!(specs.board.as_deref(), Some("Keychron Q1 HE"));
+    }
+
+    #[test]
+    fn finds_known_labels_after_a_comma() {
+        for title in [true, false] {
+            let mut post = PostText::default();
+            let input = if title {
+                &mut post.title
+            } else {
+                &mut post.selftext
+            };
+            *input = "Brand: Keychron, Model: Q1 HE".into();
+            assert_eq!(
+                extract_specs(&post).board.as_deref(),
+                Some("Keychron Q1 HE")
+            );
+        }
+    }
+
+    #[test]
+    fn falls_back_to_title_when_a_body_spec_is_a_placeholder() {
+        for placeholder in ["not listed", "n/a", "unknown", "tbd", "-"] {
+            let specs = extract_specs(&PostText {
+                title: "Switches: Gateron Oil Kings".into(),
+                selftext: format!("Switches: {placeholder}"),
+                ..Default::default()
+            });
+            assert_eq!(specs.switches.as_deref(), Some("Gateron Oil Kings"));
+        }
+    }
+
     #[test]
     fn keeps_inline_lists_until_the_next_spec_label() {
         for separator in [" | ", "; "] {
