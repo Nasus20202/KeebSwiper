@@ -147,14 +147,24 @@ fn build_price(text: &str) -> Option<u32> {
 }
 
 pub fn extract_specs(post: &PostText) -> Specs {
-    let text = format!(
-        "{}\n{}\n{}\n{}",
-        post.title, post.flair, post.selftext, post.description
-    );
+    let text = [&post.title, &post.selftext, &post.description, &post.flair]
+        .map(|value| value.replace("**", "").replace("__", ""))
+        .join("\n");
     let board = stated(capture!(
         &text,
-        r"(?im)^[\t >*-]*(?:keyboard|board|kit)[\t ]*[:=][\t ]*([^\r\n;,]{1,100})"
-    ));
+        r"(?im)(?:^|[|;])[\t >*-]*(?:keyboard(?: model)?|board|kit)[\t ]*[:=][\t ]*([^\r\n;,|]{1,100})"
+    ))
+    .or_else(|| {
+        let brand = stated(capture!(
+            &text,
+            r"(?im)(?:^|[|;])[\t >*-]*(?:keyboard )?brand[\t ]*[:=][\t ]*([^\r\n;,|]{1,100})"
+        ))?;
+        let model = stated(capture!(
+            &text,
+            r"(?im)(?:^|[|;])[\t >*-]*model[\t ]*[:=][\t ]*([^\r\n;,|]{1,100})"
+        ))?;
+        Some(format!("{brand} {model}"))
+    });
     let layout = sized_layout(&text)
         .or_else(|| {
             capture!(
@@ -175,9 +185,9 @@ pub fn extract_specs(post: &PostText) -> Specs {
         });
     let switches = stated(capture!(
         &text,
-        r"(?im)^[\t >*-]*(?:switch(?:es)?|switch name)[\t ]*[:=][\t ]*([^\r\n;,]{1,100})"
+        r"(?im)(?:^|[|;])[\t >*-]*(?:switch(?:es)?|switch(?:es)? (?:name|used))[\t ]*[:=][\t ]*([^\r\n;,|]{1,100})"
     ));
-    let typed = capture!(&text, r"(?im)^[\t >*-]*switch type[\t ]*[:=][\t ]*([^\r\n;,]{1,100})")
+    let typed = capture!(&text, r"(?im)(?:^|[|;])[\t >*-]*switch type[\t ]*[:=][\t ]*([^\r\n;,|]{1,100})")
         .or_else(|| capture!(&text, r"(?i)\b((?:(?:silent|linear|tactile|clicky|magnetic|electrocapacitive|electro[- ]capacitive|hall effect)\s+){1,3})switch(?:es)?\b"))
         .unwrap_or_default();
     let type_text =
@@ -263,6 +273,24 @@ pub fn extract_specs(post: &PostText) -> Specs {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn extracts_labeled_models_and_switches_from_formatted_posts() {
+        let shorts = extract_specs(&PostText {
+            description: "**Keyboard brand:** Keychron | **Model:** Q1 HE\n- **Switches used:** Gateron Nebula".into(),
+            ..Default::default()
+        });
+        assert_eq!(shorts.board.as_deref(), Some("Keychron Q1 HE"));
+        assert_eq!(shorts.switches.as_deref(), Some("Gateron Nebula"));
+
+        let reddit = extract_specs(&PostText {
+            flair: "Keyboard: Keychron Q1 HE | Switch type: magnetic".into(),
+            selftext: "**Switches:** Gateron Nebula".into(),
+            ..Default::default()
+        });
+        assert_eq!(reddit.board.as_deref(), Some("Keychron Q1 HE"));
+        assert_eq!(reddit.switches.as_deref(), Some("Gateron Nebula"));
+        assert_eq!(reddit.switch_type.as_deref(), Some("Magnetic"));
+    }
     use super::*;
 
     #[test]

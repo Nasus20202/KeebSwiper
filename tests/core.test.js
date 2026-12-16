@@ -8,6 +8,7 @@ import { defaultFilters, matches } from '../src/domain'
 import { initSync } from '../src/engine/generated/keeb_engine.js'
 import { learn } from '../src/engine/model'
 import { swipeGesture } from '../src/gestures'
+import { fillBoardSpecs, parseBoardPage } from '../src/keyboardDb'
 import { Media } from '../src/Media'
 import { ProfilePanel, Suggestions } from '../src/Panels'
 import { addVote, readProfile, undoVote, updateProfile, writeProfile } from '../src/persistence'
@@ -20,6 +21,7 @@ import {
   parseYouTubeShorts,
   sourceIncludesBuild,
 } from '../src/sources'
+import { youtubeEmbedUrl, youtubePlayerEvent, youtubePlayerOrigin } from '../src/youtubePlayer'
 
 vi.mock('@tauri-apps/api/core', { spy: true })
 
@@ -57,20 +59,43 @@ it.each([true, false])('renders YouTube playback for isTauri=%s', (native) => {
       },
     }
     const html = renderToStaticMarkup(createElement(Media, { build, portrait: true, controls: true, autoSound: true }))
-    if (native) {
-      expect(html).toContain('src="' + build.media.thumbnail + '"')
-      expect(html).toContain('href="' + build.url + '"')
-      expect(html).toContain('Open on YouTube')
-      expect(html).not.toContain('<iframe')
-      expect(html).not.toContain('Play clip')
-    } else {
-      expect(html).toContain('<iframe')
-      expect(html).toContain('autoplay=1')
-      expect(html).toContain('Play clip')
-    }
+    expect(html).toContain('<iframe')
+    expect(html).toContain('autoplay=1')
+    expect(html).toContain('Play clip')
+    expect(html).toContain('referrerPolicy="strict-origin-when-cross-origin"')
+    expect(html).not.toContain('Open on YouTube')
   } finally {
     platform.mockRestore()
   }
+})
+
+it('sets the document origin and accepts errors only from the YouTube frame', () => {
+  const embed = youtubePlayerOrigin + '/embed/abcdefghijk'
+  const url = new URL(youtubeEmbedUrl(embed, 'https://tauri.localhost/path'))
+  expect(url.searchParams.get('origin')).toBe('https://tauri.localhost')
+  expect(url.searchParams.get('widget_referrer')).toBe('https://tauri.localhost')
+  expect(url.searchParams.get('enablejsapi')).toBe('1')
+  expect(new URL(youtubeEmbedUrl(embed, 'tauri://localhost')).searchParams.has('origin')).toBe(false)
+  const source = {}
+  const message = { source, origin: youtubePlayerOrigin, data: JSON.stringify({ event: 'onError', info: 153 }) }
+  expect(youtubePlayerEvent(message, source)).toBe('onError')
+  expect(youtubePlayerEvent(message, {})).toBeUndefined()
+  expect(youtubePlayerEvent({ ...message, origin: 'https://example.com' }, source)).toBeUndefined()
+})
+
+it('enriches only unknown specs from an exact KeyboarDB variant', () => {
+  const html = readFileSync(new URL('./fixtures/keyboardb-keychron-q1-he.html', import.meta.url), 'utf8')
+  const specs = parseBoardPage(html, 'keychron Q1-HE')
+  expect(specs).toMatchObject({
+    layout: '75%',
+    mount: 'Gasket',
+    caseMaterial: 'Aluminium',
+    plate: 'Aluminum',
+    switchType: 'TMR',
+  })
+  expect(parseBoardPage(html, 'Keychron Q1')).toBeNull()
+  const added = fillBoardSpecs({ ...builds[0], mount: 'Top', switches: 'Custom switches' }, specs)
+  expect(added).toEqual({ caseMaterial: 'Aluminium', plate: 'Aluminum' })
 })
 
 it('offers removal for saved builds that are no longer suggestions', () => {

@@ -1,5 +1,5 @@
 import { isTauri } from '@tauri-apps/api/core'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Heart, Keyboard, Sparkles, Star, UserRound } from 'lucide-react'
 import {
   defaultFilters,
@@ -14,6 +14,7 @@ import {
   type Vote,
 } from './domain'
 import { ExternalLink } from './ExternalLink'
+import { lookupBoard } from './keyboardDb'
 import { Media } from './Media'
 import { defaultSources, type Feed, type SourcesConfig } from './sources'
 
@@ -51,6 +52,17 @@ export function Empty({
 }
 
 export function Detail({ build, back, autoSound }: { build: Build; back: () => void; autoSound: boolean }) {
+  const [lookup, setLookup] = useState<{ build: Build; result: Awaited<ReturnType<typeof lookupBoard>> }>()
+  useEffect(() => {
+    let active = true
+    void lookupBoard(build).then((result) => {
+      if (active) setLookup({ build, result })
+    })
+    return () => {
+      active = false
+    }
+  }, [build])
+  const enrichment = lookup?.build === build ? lookup.result : undefined
   return (
     <section className="detail">
       <button className="button secondary back" onClick={back}>
@@ -66,13 +78,14 @@ export function Detail({ build, back, autoSound }: { build: Build; back: () => v
         {build.blurb && <p className="blurb">{build.blurb}</p>}
         <h2 className="section-title">Build specs</h2>
         <dl className="specs">
-          {specs(build).map(([label, value]) => (
+          {specs({ ...build, ...enrichment?.added }).map(([label, value]) => (
             <div key={label}>
               <dt>{label}</dt>
               <dd>{value ?? 'Unknown'}</dd>
             </div>
           ))}
         </dl>
+        {enrichment && <ExternalLink href={enrichment.url}>Board specs from KeyboarDB</ExternalLink>}
         <h2 className="section-title">Sound profile</h2>
         <p className="muted">{build.sound || 'Unknown'}</p>
       </div>

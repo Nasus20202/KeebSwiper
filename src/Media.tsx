@@ -1,8 +1,8 @@
-import { isTauri } from '@tauri-apps/api/core'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeftRight, Film, Keyboard, Pause, Play } from 'lucide-react'
 import type { Build } from './domain'
 import { ExternalLink } from './ExternalLink'
+import { youtubeEmbedUrl, youtubePlayerEvent, youtubePlayerOrigin } from './youtubePlayer'
 
 export function Media({
   build,
@@ -17,6 +17,7 @@ export function Media({
 }) {
   const frame = useRef<HTMLDivElement>(null)
   const video = useRef<HTMLVideoElement>(null)
+  const iframe = useRef<HTMLIFrameElement>(null)
   const [aspect, setAspect] = useState(0)
   const [frameAspect, setFrameAspect] = useState(0)
   const [pan, setPan] = useState(50)
@@ -25,9 +26,29 @@ export function Media({
   const [photo, setPhoto] = useState(0)
   const [videoPlaying, setVideoPlaying] = useState(false)
   const media = build.media
-  const externalEmbed = media?.type === 'embed' && isTauri()
+  const embed = controls && !failed && media?.type === 'embed' && (expanded || autoSound) ? media.url : undefined
+  const embedUrl = embed && youtubeEmbedUrl(embed, globalThis.location?.href)
   const clip = media?.type === 'video' ? media : undefined
   const image = media?.type === 'image' ? media.url : media?.type === 'gallery' ? media.urls[photo] : undefined
+
+  useEffect(() => {
+    const element = iframe.current
+    if (!embedUrl || !element) return
+    const listen = () =>
+      element.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 'keebswiper' }), youtubePlayerOrigin)
+    const interval = window.setInterval(listen, 500)
+    const receive = (message: MessageEvent) => {
+      const event = youtubePlayerEvent(message, element.contentWindow)
+      if (event) window.clearInterval(interval)
+      if (event === 'onError') setFailed(true)
+    }
+    window.addEventListener('message', receive)
+    listen()
+    return () => {
+      window.clearInterval(interval)
+      window.removeEventListener('message', receive)
+    }
+  }, [embedUrl])
 
   useEffect(() => {
     if (!frame.current || !controls) return
@@ -115,22 +136,23 @@ export function Media({
           onLoadedMetadata={(event) => setAspect(event.currentTarget.videoWidth / event.currentTarget.videoHeight)}
         />
       ) : media?.type === 'embed' ? (
-        externalEmbed && controls ? (
+        failed && controls ? (
           <>
             {media.thumbnail && <img src={media.thumbnail} alt={build.name} />}
             <div className="media-message embed-external">
               <ExternalLink href={build.url}>Open on YouTube</ExternalLink>
             </div>
           </>
-        ) : controls && (expanded || autoSound) ? (
+        ) : embedUrl ? (
           <iframe
-            key={String(expanded)}
+            ref={iframe}
             style={{ pointerEvents: portrait && !expanded ? 'none' : undefined }}
-            src={media.url + (autoSound || expanded ? '&autoplay=1' : '')}
+            src={embedUrl}
             title={build.name}
             allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
             referrerPolicy="strict-origin-when-cross-origin"
             allowFullScreen
+            onError={() => setFailed(true)}
           />
         ) : !controls && media.thumbnail ? (
           <img src={media.thumbnail} alt={build.name} loading="lazy" />
@@ -142,7 +164,6 @@ export function Media({
                 Play clip
               </button>
             )}
-            <ExternalLink href={build.url}>Open on {build.source}</ExternalLink>
           </div>
         )
       ) : (
@@ -151,7 +172,7 @@ export function Media({
           <span>{failed ? 'Media unavailable' : clip ? 'Video post' : 'No preview in this post'}</span>
         </div>
       )}
-      {controls && portrait && autoSound && !expanded && media?.type === 'embed' && !externalEmbed && (
+      {portrait && embedUrl && !expanded && (
         <button className="button media-play" onClick={() => setExpanded(true)}>
           <Play size={15} /> Play clip
         </button>

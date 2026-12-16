@@ -34,6 +34,12 @@ fn slug(value: &str, max: usize) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
 }
 
+fn keyboardb_page(url: &reqwest::Url, path: &[&str]) -> bool {
+    url.host_str() == Some("keyboardb.com")
+        && url.query().is_none()
+        && matches!(path, ["", "keyboards", name] if slug(name, 100) && name.split('-').all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())))
+}
+
 #[tauri::command]
 async fn source_request(
     client: tauri::State<'_, reqwest::Client>,
@@ -62,6 +68,7 @@ async fn source_request(
         (Some("www.youtube.com"), ["", handle, "shorts"], false)
             if handle.strip_prefix('@').is_some_and(|name| slug(name, 64)) => {}
         (Some("www.youtube.com"), ["", "channel", id, "shorts"], false) if slug(id, 64) => {}
+        (_, _, false) if keyboardb_page(&url, &path) => {}
         _ => return Err("Unsupported source URL".into()),
     }
 
@@ -101,10 +108,10 @@ fn open_external(app: tauri::AppHandle, url: String) -> Result<(), String> {
         || !parsed.username().is_empty()
         || parsed.password().is_some()
         || parsed.port().is_some()
-        || !matches!(
+        || (!matches!(
             parsed.host_str(),
             Some("www.reddit.com" | "www.youtube.com")
-        )
+        ) && !keyboardb_page(&parsed, &parsed.path().split('/').collect::<Vec<_>>()))
     {
         return Err("Unsupported source URL".into());
     }
