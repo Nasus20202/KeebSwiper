@@ -11,6 +11,8 @@ import { Suggestions } from '../src/Panels'
 import { addVote, readProfile, undoVote, updateProfile, writeProfile } from '../src/persistence'
 import { defaultSources, fetchFeed, learnedQuery, pagingTarget, parseRedditPosts, parseYouTubeShorts, sourceIncludesBuild } from '../src/sources'
 
+vi.mock('@tauri-apps/api/core', { spy: true })
+
 const builds = [
   { id: 'one', name: '75% board', source: 'Reddit', layout: '75%', price: 120, sound: 'Thocky',
     url: 'https://www.reddit.com/r/CustomKeyboards/comments/one/' },
