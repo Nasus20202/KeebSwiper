@@ -97,9 +97,27 @@ export function rateCatalogItem(profile: LocalProfile, build: Build, reaction: E
   }
 }
 
-export function undoVote(profile: LocalProfile, votedBuild: Build, resolve = (build: Build) => build) {
+function canShowDeckCard(profile: LocalProfile, build: Build) {
+  return sourceIncludesBuild(profile.sources, build) && matches(build, profile.filters)
+}
+
+type ResolveDeckCard = (build: Build) => Build | undefined
+
+export function canRememberDeckCard(activeId: string | undefined, nextId: string, catalogLoading: boolean) {
+  return !activeId || (!catalogLoading && activeId !== nextId)
+}
+
+export function restoreDeckCard(profile: LocalProfile, resolve: ResolveDeckCard = (build) => build) {
+  if (!profile.deck.active) return undefined
+  const build = resolve(profile.deck.active)
+  return build && canShowDeckCard(profile, build) && !profile.votes.some((vote) => vote.build.id === build.id)
+    ? build
+    : undefined
+}
+
+export function undoVote(profile: LocalProfile, votedBuild: Build, resolve: ResolveDeckCard = (build) => build) {
   const build = resolve(votedBuild)
-  if (!sourceIncludesBuild(profile.sources, build) || !matches(build, profile.filters)) return profile
+  if (!build || !canShowDeckCard(profile, build)) return profile
   return {
     ...profile,
     votes: profile.votes.filter((vote) => vote.build.id !== build.id),

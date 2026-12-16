@@ -45,7 +45,7 @@ The Android Studio project is generated locally under `src-tauri/gen/android`; i
 
 ```sh
 rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
-npm run tauri -- android init --ci --skip-targets-install
+npm run android:init
 npm run tauri -- android dev
 npm run tauri -- android build --apk
 ```

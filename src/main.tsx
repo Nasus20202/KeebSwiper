@@ -13,10 +13,21 @@ import type { Gesture } from './gestures'
 import { MainNavigation, type Screen } from './MainNavigation'
 import { backDestination } from './navigation'
 import { Detail, FilterPanel, Likes, ProfilePanel, Suggestions } from './Panels'
-import { addVote, rateCatalogItem, readProfile, undoVote, updateProfile, type ProfileChange } from './persistence'
+import {
+  addVote,
+  canRememberDeckCard,
+  rateCatalogItem,
+  readProfile,
+  restoreDeckCard,
+  undoVote,
+  updateProfile,
+  type ProfileChange,
+} from './persistence'
+import { discoveryRelevance, relevantBuilds, relevantCard } from './relevance'
 import {
   fetchFeed,
   learnedQuery,
+  manualSearchResults,
   mixBuilds,
   pagingTarget,
   sourceIncludesBuild,
@@ -77,10 +88,9 @@ function App() {
   const sourceSettings = profile.sources
   useEffect(() => {
     let active = true
-    void loadCatalog()
-      .then((items) => {
-        if (active) setCatalog(items)
-      })
+    void loadCatalog((items) => {
+      if (active) setCatalog(items)
+    })
       .catch(() => {})
       .finally(() => {
         if (active) setCatalogLoading(false)
@@ -164,13 +174,17 @@ function App() {
     () => mixBuilds(searchFeed.builds, discovered, feed.builds).map(enrich),
     [searchFeed, discovered, feed, enrich],
   )
-  const available = useMemo(
+  const eligible = useMemo(
     () => liveBuilds.filter((build) => sourceIncludesBuild(sourceSettings, build) && matches(build, filters)),
     [liveBuilds, sourceSettings, filters],
   )
-  const manualResults = manualQuery
-    ? available.filter((build) => searchFeed.builds.some((result) => result.id === build.id))
-    : undefined
+  const relevance = useMemo(() => discoveryRelevance(catalog), [catalog])
+  const available = useMemo(() => relevantBuilds(eligible, relevance), [eligible, relevance])
+  const manualResults = useMemo(
+    () => (manualQuery ? manualSearchResults(eligible, searchFeed.builds) : undefined),
+    [manualQuery, eligible, searchFeed.builds],
+  )
+  const suggestionBuilds = manualResults ?? available
   useEffect(() => {
     let canceled = false
     void loadEngine()
@@ -179,7 +193,7 @@ function App() {
           setModel(
             learn(
               votes.map((vote) => ({ ...vote, build: enrich(vote.build) })),
-              [...available, ...eligibleCatalog],
+              [...suggestionBuilds, ...eligibleCatalog],
             ),
           )
       })
@@ -189,7 +203,7 @@ function App() {
     return () => {
       canceled = true
     }
-  }, [votes, available, eligibleCatalog, enrich])
+  }, [votes, suggestionBuilds, eligibleCatalog, enrich])
 
   useLayoutEffect(() => {
     const page = main.current
@@ -236,16 +250,17 @@ function App() {
 
   const history = new Set(votes.map((vote) => vote.build.id))
   const lastSwipe = votes.filter((vote) => vote.build.source !== 'Catalog').at(-1)
-  const deck = available.filter((build) => !history.has(build.id))
-  const savedCard = profile.deck.active && enrich(profile.deck.active)
-  const canRestore =
-    savedCard &&
-    sourceIncludesBuild(sourceSettings, savedCard) &&
-    !history.has(savedCard.id) &&
-    matches(savedCard, filters)
+  const deck = relevantBuilds(
+    eligible.filter((build) => !history.has(build.id)),
+    relevance,
+  )
+  const resolveCard = (build: Build) =>
+    relevantCard(liveBuilds.find((item) => item.id === build.id) ?? enrich(build), relevance)
+  const savedCard = restoreDeckCard(profile, resolveCard)
+  const activeCardId = profile.deck.active?.id
   const current =
     deck.find((build) => build.id === currentId) ??
-    (canRestore ? savedCard : undefined) ??
+    savedCard ??
     deck.find((build) => !profile.deck.seen.includes(build.id)) ??
     deck[0]
   const liveCount = feed.builds.length + searchFeed.builds.length + discovered.length
@@ -259,7 +274,7 @@ function App() {
         : 'Turn on a source to discover keyboards.'
 
   useEffect(() => {
-    if (!current || current.id === profile.deck.active?.id) return
+    if (!current || !canRememberDeckCard(activeCardId, current.id, catalogLoading)) return
     changeProfile((state) => ({
       ...state,
       deck: {
@@ -267,7 +282,7 @@ function App() {
         seen: [...new Set([...state.deck.seen, current.id])].slice(-500),
       },
     }))
-  }, [current, profile.deck.active?.id])
+  }, [current, activeCardId, catalogLoading])
 
   useEffect(() => {
     setPages(0)
@@ -366,11 +381,9 @@ function App() {
   function undo() {
     const previous = lastSwipe
     if (!previous) return
-    const result = changeProfile((state) =>
-      undoVote(state, previous.build, (build) => liveBuilds.find((item) => item.id === build.id) ?? enrich(build)),
-    )
+    const result = changeProfile((state) => undoVote(state, previous.build, resolveCard))
     if (result.votes.some((vote) => vote.build.id === previous.build.id)) {
-      announce('Allow this card in Filters and Sources before undoing')
+      announce('This card is no longer eligible for the swipe deck')
       return
     }
     setProgress((count) => Math.max(0, count - 1))
@@ -454,7 +467,7 @@ function App() {
             model={model}
             modelError={modelError}
             votedIds={history}
-            available={manualResults ?? available}
+            available={suggestionBuilds}
             catalog={eligibleCatalog}
             saved={profile.saved}
             open={showDetails}

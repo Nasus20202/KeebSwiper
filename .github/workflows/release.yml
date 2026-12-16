@@ -52,6 +52,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ matrix.platform == 'android' && '0' || '1' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # renovate: datasource=node-version depName=node
@@ -69,7 +70,7 @@ jobs:
         id: android
         run: |
           rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
-          npm run tauri -- android init --ci --skip-targets-install
+          npm run android:init
 
           compile_sdk=$(sed -nE 's/^[[:space:]]*compileSdk = ([0-9]+)[[:space:]]*$/\1/p' src-tauri/gen/android/app/build.gradle.kts)
           [[ "$compile_sdk" =~ ^[0-9]+$ ]] || { echo "::error::Could not determine the Tauri Android compile SDK."; exit 1; }
@@ -105,7 +106,11 @@ jobs:
         run: node scripts/install-wasm-bindgen.mjs
       - name: Build universal Android APK
         if: matrix.platform == 'android'
-        run: npm run tauri -- android build --apk --ci
+        run: |
+          code=$(node scripts/android-version-code.mjs)
+          echo "ANDROID_VERSION_CODE=$code" >> "$GITHUB_ENV"
+          config=$(jq -nc --argjson code "$code" '{bundle:{android:{versionCode:$code}}}')
+          npm run tauri -- android build --apk --ci --config "$config"
       - name: Sign and verify APK
         if: matrix.platform == 'android'
         env:
@@ -144,6 +149,8 @@ jobs:
             --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
             --out release-assets/KeebSwiper-universal.apk "$signing_dir/aligned.apk"
           "$tools/apksigner" verify --verbose release-assets/KeebSwiper-universal.apk
+          "$tools/aapt" dump badging release-assets/KeebSwiper-universal.apk |
+            awk -v code="$ANDROID_VERSION_CODE" '/^package:/ && index($0, "versionCode=\x27" code "\x27") { found=1 } END { exit !found }'
       - name: Build desktop installers
         if: matrix.platform != 'android'
         env:
@@ -183,6 +190,9 @@ jobs:
 
   publish:
     needs: build
+    concurrency:
+      group: publish-release
+      queue: max
     # renovate: datasource=github-runners depName=ubuntu
     runs-on: ubuntu-26.04
     permissions:
@@ -200,6 +210,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          main_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$GITHUB_SHA" != "$main_sha" ]]; then
+            echo "Skipping release because $GITHUB_SHA is no longer the main tip."
+            exit 0
+          fi
           version=$(jq -er .version src-tauri/tauri.conf.json)
           tag="v$version-${GITHUB_SHA:0:7}-$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
           shopt -s nullglob

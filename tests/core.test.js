@@ -13,11 +13,21 @@ import { swipeGesture } from '../src/gestures'
 import { fillBoardSpecs, lookupBoard, parseBoardPage } from '../src/keyboardDb'
 import { Media } from '../src/Media'
 import { ProfilePanel, Suggestions } from '../src/Panels'
-import { addVote, readProfile, undoVote, updateProfile, writeProfile } from '../src/persistence'
+import {
+  addVote,
+  canRememberDeckCard,
+  readProfile,
+  restoreDeckCard,
+  undoVote,
+  updateProfile,
+  writeProfile,
+} from '../src/persistence'
+import { discoveryRelevance, relevantBuilds, relevantCard } from '../src/relevance'
 import {
   defaultSources,
   fetchFeed,
   learnedQuery,
+  manualSearchResults,
   mixBuilds,
   pagingTarget,
   parseInnerTubeShorts,
@@ -265,6 +275,29 @@ it('offers removal for saved builds that are no longer suggestions', () => {
   expect(html).toContain('aria-label="Remove 75% board from saved builds"')
 })
 
+it('ranks explicit search results that the swipe deck excludes', () => {
+  const strong = Array.from({ length: 6 }, (_, i) => ({ ...builds[0], name: 'Custom keyboard', id: `strong-${i}` }))
+  const weak = { ...builds[0], id: 'weak', name: 'It sounds thocky' }
+  const unrated = { ...builds[0], id: 'unrated', name: 'My Q6' }
+  const filtered = { ...builds[0], id: 'filtered', name: 'My Q6 Pro' }
+  const eligible = [...strong, weak, unrated]
+  expect(relevantBuilds(eligible, discoveryRelevance([]))).toEqual(strong)
+  const available = manualSearchResults(eligible, [weak, unrated, filtered])
+  const markup = renderToStaticMarkup(
+    createElement(Suggestions, {
+      model: learn([], available),
+      votedIds: new Set(),
+      available,
+      saved: [],
+      query: 'Q6',
+      searchNotes: {},
+    }),
+  )
+  expect(markup).toContain('It sounds thocky')
+  expect(markup).toContain('My Q6')
+  expect(markup).not.toContain('My Q6 Pro')
+})
+
 it('places the labeled search input and submit button in the same row', () => {
   const html = renderToStaticMarkup(
     createElement(Suggestions, { votedIds: new Set(), available: [], saved: [], query: 'keyboard', searchNotes: {} }),
@@ -447,6 +480,55 @@ describe('the deck', () => {
     expect(undoVote(profile, builds[0])).toMatchObject({ votes: [], deck: { active: builds[0] } })
   })
 
+  it('restores a persisted or undone card missing from a refreshed feed', () => {
+    const profile = readProfile({ getItem: () => null })
+    const [active, refreshed] = builds
+    const resolve = (card) => [refreshed].find((item) => item.id === card.id) ?? card
+    profile.deck.active = active
+    expect(restoreDeckCard(profile, resolve)).toEqual(active)
+    profile.votes = [{ build: active, reaction: 'like' }]
+    expect(restoreDeckCard(profile, resolve)).toBeUndefined()
+    const undone = undoVote(profile, active, resolve)
+    expect(restoreDeckCard(undone, resolve)).toEqual(active)
+    undone.filters.max = 50
+    expect(restoreDeckCard(undone, resolve)).toBeUndefined()
+    undone.filters.max = 150
+    undone.sources.Reddit.enabled = false
+    expect(restoreDeckCard(undone, resolve)).toBeUndefined()
+  })
+
+  it('does not restore or undo off-topic cards missing from the latest feed', () => {
+    const profile = readProfile({ getItem: () => null })
+    const relevant = { ...builds[0], name: 'Custom keyboard build' }
+    const offTopic = { ...relevant, name: 'My gaming desk tour' }
+    const resolve = (card) => relevantCard(card, discoveryRelevance([]))
+    profile.deck.active = relevant
+    expect(restoreDeckCard(profile, resolve)).toEqual(relevant)
+    profile.deck.active = offTopic
+    expect(restoreDeckCard(profile, resolve)).toBeUndefined()
+    profile.votes = [{ build: offTopic, reaction: 'like' }]
+    expect(undoVote(profile, offTopic, resolve)).toBe(profile)
+    profile.votes = [{ build: relevant, reaction: 'like' }]
+    expect(restoreDeckCard(undoVote(profile, relevant, resolve), resolve)).toEqual(relevant)
+  })
+
+  it('keeps a saved model-only card when the feed loads before the catalog', () => {
+    const profile = readProfile({ getItem: () => null })
+    const saved = { ...builds[0], name: 'My Fixture 75' }
+    const fallback = { ...builds[0], id: 'fallback', name: 'Custom keyboard build' }
+    const restore = (catalog) => restoreDeckCard(profile, (card) => relevantCard(card, discoveryRelevance(catalog)))
+    profile.deck.active = saved
+    expect(restore([])).toBeUndefined()
+    expect(canRememberDeckCard(profile.deck.active.id, fallback.id, true)).toBe(false)
+
+    const catalog = parseKeyboarDB(
+      '<script type="application/json" id="kb-data">[{"id":"fixture","n":"Fixture 75"}]</script>',
+    )
+    expect(restore(catalog)).toEqual(saved)
+    expect(canRememberDeckCard(profile.deck.active.id, saved.id, false)).toBe(false)
+    expect(canRememberDeckCard(profile.deck.active.id, fallback.id, false)).toBe(true)
+  })
+
   it('keeps the vote when a newly known layout would hide the restored card', () => {
     const profile = readProfile({ getItem: () => null })
     const vote = { build: { ...builds[0], layout: undefined }, reaction: 'superLike' }
@@ -483,6 +565,59 @@ describe('the deck', () => {
 })
 
 describe('configured sources', () => {
+  it('keeps model comparisons relevant but leaves their catalog attribution ambiguous', () => {
+    const catalog = parseKeyboarDB(
+      '<script type="application/json" id="kb-data">[{"id":"one","n":"Fixture 75"},{"id":"two","n":"Sample 96"}]</script>',
+    )
+    const comparison = { ...builds[0], name: 'Fixture 75 vs Sample 96' }
+    expect(relevantBuilds([comparison], discoveryRelevance(catalog))).toEqual([comparison])
+    expect(catalogEnricher(catalog)(comparison)).toBe(comparison)
+  })
+
+  it('prefers actual keyboard models, accepts keyboard Shorts and excludes Reddit noise even in a short deck', () => {
+    const fixture = readFileSync(new URL('./fixtures/youtube-innertube-shorts.json', import.meta.url), 'utf8')
+    const [short] = parseInnerTubeShorts(JSON.parse(fixture)).builds
+    const [unrelatedShort] = parseInnerTubeShorts(
+      JSON.parse(fixture.replace('Keyboard sound comparison', 'My gaming desk tour')),
+    ).builds
+    const catalog = parseKeyboarDB(
+      '<script type="application/json" id="kb-data">[{"id":"fixture","n":"Fixture 75"}]</script>',
+    )
+    const titles = [
+      ['model', 'My Fixture 75 desk setup'],
+      ['desk', 'My keyboard desk setup'],
+      ['sale', 'Fixture 75 for sale'],
+      ['question', 'Should I buy a Fixture 75?'],
+      ['meme', 'When you buy another keyboard', 'Meme'],
+      ['description', 'My new gear'],
+      ['weak', 'It sounds so thocky'],
+    ]
+    const reddit = parseRedditPosts(
+      {
+        data: {
+          children: titles.map(([id, title, link_flair_text]) => ({
+            data: {
+              id,
+              title,
+              link_flair_text,
+              selftext: 'Fixture 75 mechanical keyboard',
+              permalink: `/r/MechanicalKeyboards/comments/${id}/`,
+            },
+          })),
+        },
+      },
+      'MechanicalKeyboards',
+    )
+    const relevance = discoveryRelevance(catalog)
+    expect(relevantBuilds([short, ...reddit, unrelatedShort], relevance).map(({ id }) => id)).toEqual([
+      'reddit:model',
+      short.id,
+      'reddit:weak',
+    ])
+    const strong = Array.from({ length: 6 }, (_, i) => ({ ...short, id: `short-${i}` }))
+    expect(relevantBuilds([...strong, ...reddit], relevance)).toEqual([reddit[0], ...strong])
+  })
+
   it('loads and paginates native InnerTube Shorts, preserving available metadata', async () => {
     const fixture = readFileSync(new URL('./fixtures/youtube-innertube-shorts.json', import.meta.url), 'utf8')
     const [short] = parseInnerTubeShorts(JSON.parse(fixture)).builds
