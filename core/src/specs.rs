@@ -109,7 +109,16 @@ fn build_price(text: &str) -> Option<u32> {
         )
         .unwrap()
     });
-    const OTHER_CURRENCIES: &str = "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX UYU UZS VES VND VUV WST XAF XCD XCG XOF XPF YER ZAR ZMW ZWG";
+    static BUILD_QUALIFIER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)\b(?:(?:full|whole)[\t ]+build|total|all[\t ]+in|everything|complete|built)\b",
+        )
+        .unwrap()
+    });
+    const OTHER_CURRENCIES: [&str; 18] = [
+        "CAD", "AUD", "EUR", "GBP", "NZD", "SGD", "JPY", "CHF", "SEK", "NOK", "DKK", "PLN", "MXN",
+        "BRL", "INR", "HKD", "KRW", "CNY",
+    ];
 
     [&*EXPLICIT_TOTAL, &*STANDALONE_PRICE]
         .into_iter()
@@ -125,14 +134,12 @@ fn build_price(text: &str) -> Option<u32> {
                 .trim_start()
                 .split(|c: char| !c.is_ascii_alphanumeric())
                 .next()?;
-            if COMPONENT_QUALIFIER.is_match(suffix)
-                || OTHER_CURRENCIES
-                    .split_ascii_whitespace()
-                    .any(|code| code == next_word)
-                || ["AUD", "CAD", "EUR", "GBP", "HKD", "JPY", "NZD", "SGD"]
-                    .iter()
-                    .any(|code| code.eq_ignore_ascii_case(next_word))
-            {
+            let foreign_currency = OTHER_CURRENCIES
+                .iter()
+                .any(|code| code.eq_ignore_ascii_case(next_word));
+            let component_price =
+                COMPONENT_QUALIFIER.is_match(suffix) && !BUILD_QUALIFIER.is_match(suffix);
+            if foreign_currency || component_price {
                 return None;
             }
             m.name("whole")?.as_str().replace(',', "").parse().ok()
@@ -336,6 +343,20 @@ mod tests {
             "Build cost: 480USD",
             "Price: 480USD including shipping",
             "Price: $480 all in",
+        ] {
+            let post = PostText {
+                description: description.into(),
+                ..PostText::default()
+            };
+            assert_eq!(extract_specs(&post).price, Some(480), "{description}");
+        }
+    }
+
+    #[test]
+    fn accepts_full_build_qualifiers_even_when_the_clause_names_parts() {
+        for description in [
+            "Price: $480 for the full build including switches",
+            "Price: $480 ALL IN",
         ] {
             let post = PostText {
                 description: description.into(),
