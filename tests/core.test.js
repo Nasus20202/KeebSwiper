@@ -276,7 +276,7 @@ it('offers removal for saved builds that are no longer suggestions', () => {
 })
 
 it('ranks explicit search results that the swipe deck excludes', () => {
-  const strong = Array.from({ length: 6 }, (_, i) => ({ ...builds[0], name: 'Custom keyboard', id: `strong-${i}` }))
+  const strong = Array.from({ length: 6 }, (_, i) => ({ ...builds[0], name: 'Keychron Q1 HE', id: `strong-${i}` }))
   const weak = { ...builds[0], id: 'weak', name: 'It sounds thocky' }
   const unrated = { ...builds[0], id: 'unrated', name: 'My Q6' }
   const filtered = { ...builds[0], id: 'filtered', name: 'My Q6 Pro' }
@@ -499,7 +499,7 @@ describe('the deck', () => {
 
   it('does not restore or undo off-topic cards missing from the latest feed', () => {
     const profile = readProfile({ getItem: () => null })
-    const relevant = { ...builds[0], name: 'Custom keyboard build' }
+    const relevant = { ...builds[0], name: 'Mode Sonnet build' }
     const offTopic = { ...relevant, name: 'My gaming desk tour' }
     const resolve = (card) => relevantCard(card, discoveryRelevance([]))
     profile.deck.active = relevant
@@ -515,7 +515,7 @@ describe('the deck', () => {
   it('keeps a saved model-only card when the feed loads before the catalog', () => {
     const profile = readProfile({ getItem: () => null })
     const saved = { ...builds[0], name: 'My Fixture 75' }
-    const fallback = { ...builds[0], id: 'fallback', name: 'Custom keyboard build' }
+    const fallback = { ...builds[0], id: 'fallback', name: 'Keychron Q1 HE build' }
     const restore = (catalog) => restoreDeckCard(profile, (card) => relevantCard(card, discoveryRelevance(catalog)))
     profile.deck.active = saved
     expect(restore([])).toBeUndefined()
@@ -574,11 +574,14 @@ describe('configured sources', () => {
     expect(catalogEnricher(catalog)(comparison)).toBe(comparison)
   })
 
-  it('prefers actual keyboard models, accepts keyboard Shorts and excludes Reddit noise even in a short deck', () => {
+  it('prefers catalog keyboard models and excludes generic Shorts and Reddit noise even in a short deck', () => {
     const fixture = readFileSync(new URL('./fixtures/youtube-innertube-shorts.json', import.meta.url), 'utf8')
     const [short] = parseInnerTubeShorts(JSON.parse(fixture)).builds
     const [unrelatedShort] = parseInnerTubeShorts(
       JSON.parse(fixture.replace('Keyboard sound comparison', 'My gaming desk tour')),
+    ).builds
+    const [namedShort] = parseInnerTubeShorts(
+      JSON.parse(fixture.replace('Keyboard sound comparison', 'Keychron Q1 Pro sound test')),
     ).builds
     const catalog = parseKeyboarDB(
       '<script type="application/json" id="kb-data">[{"id":"fixture","n":"Fixture 75"}]</script>',
@@ -609,12 +612,8 @@ describe('configured sources', () => {
       'MechanicalKeyboards',
     )
     const relevance = discoveryRelevance(catalog)
-    expect(relevantBuilds([short, ...reddit, unrelatedShort], relevance).map(({ id }) => id)).toEqual([
-      'reddit:model',
-      short.id,
-      'reddit:weak',
-    ])
-    const strong = Array.from({ length: 6 }, (_, i) => ({ ...short, id: `short-${i}` }))
+    expect(relevantBuilds([short, ...reddit, unrelatedShort], relevance).map(({ id }) => id)).toEqual(['reddit:model'])
+    const strong = Array.from({ length: 6 }, (_, i) => ({ ...namedShort, id: `short-${i}` }))
     expect(relevantBuilds([...strong, ...reddit], relevance)).toEqual([reddit[0], ...strong])
   })
 

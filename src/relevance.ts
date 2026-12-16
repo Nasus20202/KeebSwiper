@@ -4,32 +4,36 @@ import type { Build } from './domain'
 const offTopicFlair =
   /\b(?:memes?|humou?r|questions?|help|buying advice|marketplace|group buy|interest check|meta|off.topic|sale|trade)\b/i
 const offTopicTitle =
-  /\?|^(?:\[(?:wts|wtb|wtt|ic|gb|meta)\]|(?:help|weekly|daily|meta)\s*:)|\b(?:memes?|for sale|price check|help me choose|buying advice|giveaway|group buy|interest check)\b/i
-const deskTitle = /\b(?:desk\s*(?:setup|tour|shot)|workspace|battlestation|set\s*up)\b/i
-const keyboardTerm =
-  /\b(?:keyboards?|keebs?|keycaps?|mechanical keys|typing (?:test|sound)|switch(?:es)? (?:test|sound|comparison)|(?:ansi|iso|tkl|tenkeyless|ortholinear|gasket.mount|top.mount|tray.mount) (?:board|build|layout))\b|\b(?:40|60|65|70|75|80|96|100)\s*%\s*(?:board|build|layout)\b/i
-const weakTerm =
-  /\b(?:thocky|clacky|keyswitch(?:es)?|(?:linear|tactile|clicky|silent) switches|(?:keyboard|typing|thock) asmr)\b/i
+  /\?|^(?:\[(?:wts|wtb|wtt|ic|gb|meta)\]|(?:help|weekly|daily|meta)\s*:)|\b(?:memes?|for sale|price check|help me choose|should I buy|buying advice|giveaway|group buy|interest check)\b/i
+
+const brandedCode =
+  /\b(?:Keychron\s+[bkqvcs]\d{1,2}[a-z]?|Wooting\s+(?:60|80)\s*HE|NuPhy\s+(?:Air|Halo|Gem|Field|Kick)\d{2,3}|Royal Kludge\s+RK\d{2,3}|Leopold\s+FC\d{3,4}[a-z]*|Keydous\s+NJ\d{2,3}[a-z]*|MonsGeek\s+M\d{1,2}[a-z]*|Akko\s+(?:30|50|51|60|98)\d{2}[a-z]*|CIDOO\s+V\d{2,3}|(?:Epomaker|iQunix|Varmilo)\s+(?:TH|RT|EZ|F|OG|A|VA|MA|VEM)\d{2,3}[a-z]*)\b/i
+const brandedName =
+  /\b(?:Mode\s+(?:Sonnet|Envoy|Tempo|SixtyFive|Eighty|Loop)|(?:Glorious\s+)?GMMK\s+(?:Pro|[23])|Zoom\s*(?:TKL|65|75|98)|QK\s*(?:60|65|75|80|100)(?:N|v2)?|Neo\s*(?:60|65|70|75|80)(?:Cu)?|Wooting\s+Two\s+HE|HHKB\s+(?:Classic|Hybrid|Professional|Studio)|Ducky\s+One\s+[23]|Filco\s+Majestouch\s+[23]|Logitech\s+(?:MX\s+(?:Keys|Mechanical)|G(?:413|512|513|715|815|915))|Razer\s+(?:BlackWidow\s+V[234]|Huntsman\s+(?:V[23]|Mini)))\b(?!\s*%)/i
+
+function namesModel(text: string) {
+  const normalized = text.normalize('NFKC')
+  return brandedCode.test(normalized) || brandedName.test(normalized)
+}
 
 export function discoveryRelevance(catalog: CatalogItem[]) {
   const matchesModel = catalogTitleMatcher(catalog)
   return (build: Build) => {
-    const { name, flair = '' } = build
-    if (offTopicFlair.test(flair) || offTopicTitle.test(name)) return 0
-    if (matchesModel(name)) return 3
-    if (matchesModel(flair)) return 2
-    if (deskTitle.test(name)) return 0
-    if (keyboardTerm.test(name) || keyboardTerm.test(flair)) return 2
-    if (weakTerm.test(name) || weakTerm.test(flair)) return 1
+    const { name, flair = '', board = '' } = build
+    if (build.source === 'Catalog' || offTopicTitle.test(name)) return 0
+    const reddit = build.source === 'Reddit'
+    if (reddit && offTopicFlair.test(flair)) return 0
+    const evidence = reddit ? [name, flair, board] : [name]
+    if (evidence.some(matchesModel)) return 2
+    if (evidence.some(namesModel)) return 1
     return 0
   }
 }
 
 export function relevantBuilds(builds: Build[], relevance: ReturnType<typeof discoveryRelevance>) {
-  const tiers: Build[][] = [[], [], [], []]
+  const tiers: Build[][] = [[], [], []]
   for (const build of builds) tiers[relevance(build)].push(build)
-  const preferred = [...tiers[3], ...tiers[2]]
-  return preferred.concat(tiers[1].slice(0, Math.max(0, 6 - preferred.length)))
+  return [...tiers[2], ...tiers[1]]
 }
 
 export function relevantCard(build: Build, relevance: ReturnType<typeof discoveryRelevance>) {

@@ -846,8 +846,31 @@ export function manualSearchResults(eligible: Build[], results: Build[]) {
   return eligible.filter((build) => ids.has(build.id))
 }
 
-export function pagingTarget(deckCount: number, manualResultCount: number | undefined, base: Feed, search: Feed) {
+export function catalogDiscoveryFeed(feeds: Feed[]): Feed {
+  const continuations = feeds.flatMap((feed) => (feed.more ? [feed.more] : []))
+  return {
+    builds: mixBuilds(...feeds.map((feed) => feed.builds)),
+    notes: {},
+    more: continuations.length
+      ? async () => {
+          const results = await Promise.allSettled(continuations.map((next) => next()))
+          return catalogDiscoveryFeed(
+            results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : [])),
+          )
+        }
+      : undefined,
+  }
+}
+
+export function pagingTarget(
+  deckCount: number,
+  manualResultCount: number | undefined,
+  base: Feed,
+  search: Feed,
+  catalog?: Feed,
+) {
   if (search.more && (deckCount <= 1 || manualResultCount === 0)) return 'search'
+  if (catalog?.more && deckCount <= 1) return 'catalog'
   if (base.more && deckCount <= 1) return 'base'
 }
 
