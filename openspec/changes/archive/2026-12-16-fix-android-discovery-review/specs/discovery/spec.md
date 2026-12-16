@@ -18,3 +18,8 @@ The discovery deck SHALL prefer titles matching one or more catalog keyboard mod
 
 - **WHEN** a persisted active or undone card is missing from the latest feed
 - **THEN** the app restores it if it is keyboard-related, the source settings and filters still allow it, and it has no remaining vote.
+
+#### Scenario: Feed loads before the catalog
+
+- **WHEN** the app has a saved active card and the catalog is still loading
+- **THEN** an automatic fallback from the feed does not replace the saved card before catalog-based relevance can be checked.

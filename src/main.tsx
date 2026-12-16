@@ -15,6 +15,7 @@ import { backDestination } from './navigation'
 import { Detail, FilterPanel, Likes, ProfilePanel, Suggestions } from './Panels'
 import {
   addVote,
+  canRememberDeckCard,
   rateCatalogItem,
   readProfile,
   restoreDeckCard,
@@ -256,6 +257,7 @@ function App() {
   const resolveCard = (build: Build) =>
     relevantCard(liveBuilds.find((item) => item.id === build.id) ?? enrich(build), relevance)
   const savedCard = restoreDeckCard(profile, resolveCard)
+  const activeCardId = profile.deck.active?.id
   const current =
     deck.find((build) => build.id === currentId) ??
     savedCard ??
@@ -272,7 +274,7 @@ function App() {
         : 'Turn on a source to discover keyboards.'
 
   useEffect(() => {
-    if (!current || current.id === profile.deck.active?.id) return
+    if (!current || !canRememberDeckCard(activeCardId, current.id, catalogLoading)) return
     changeProfile((state) => ({
       ...state,
       deck: {
@@ -280,7 +282,7 @@ function App() {
         seen: [...new Set([...state.deck.seen, current.id])].slice(-500),
       },
     }))
-  }, [current, profile.deck.active?.id])
+  }, [current, activeCardId, catalogLoading])
 
   useEffect(() => {
     setPages(0)

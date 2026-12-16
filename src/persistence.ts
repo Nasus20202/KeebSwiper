@@ -103,6 +103,10 @@ function canShowDeckCard(profile: LocalProfile, build: Build) {
 
 type ResolveDeckCard = (build: Build) => Build | undefined
 
+export function canRememberDeckCard(activeId: string | undefined, nextId: string, catalogLoading: boolean) {
+  return !activeId || (!catalogLoading && activeId !== nextId)
+}
+
 export function restoreDeckCard(profile: LocalProfile, resolve: ResolveDeckCard = (build) => build) {
   if (!profile.deck.active) return undefined
   const build = resolve(profile.deck.active)

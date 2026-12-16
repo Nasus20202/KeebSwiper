@@ -13,7 +13,15 @@ import { swipeGesture } from '../src/gestures'
 import { fillBoardSpecs, lookupBoard, parseBoardPage } from '../src/keyboardDb'
 import { Media } from '../src/Media'
 import { ProfilePanel, Suggestions } from '../src/Panels'
-import { addVote, readProfile, restoreDeckCard, undoVote, updateProfile, writeProfile } from '../src/persistence'
+import {
+  addVote,
+  canRememberDeckCard,
+  readProfile,
+  restoreDeckCard,
+  undoVote,
+  updateProfile,
+  writeProfile,
+} from '../src/persistence'
 import { discoveryRelevance, relevantBuilds, relevantCard } from '../src/relevance'
 import {
   defaultSources,
@@ -502,6 +510,23 @@ describe('the deck', () => {
     expect(undoVote(profile, offTopic, resolve)).toBe(profile)
     profile.votes = [{ build: relevant, reaction: 'like' }]
     expect(restoreDeckCard(undoVote(profile, relevant, resolve), resolve)).toEqual(relevant)
+  })
+
+  it('keeps a saved model-only card when the feed loads before the catalog', () => {
+    const profile = readProfile({ getItem: () => null })
+    const saved = { ...builds[0], name: 'My Fixture 75' }
+    const fallback = { ...builds[0], id: 'fallback', name: 'Custom keyboard build' }
+    const restore = (catalog) => restoreDeckCard(profile, (card) => relevantCard(card, discoveryRelevance(catalog)))
+    profile.deck.active = saved
+    expect(restore([])).toBeUndefined()
+    expect(canRememberDeckCard(profile.deck.active.id, fallback.id, true)).toBe(false)
+
+    const catalog = parseKeyboarDB(
+      '<script type="application/json" id="kb-data">[{"id":"fixture","n":"Fixture 75"}]</script>',
+    )
+    expect(restore(catalog)).toEqual(saved)
+    expect(canRememberDeckCard(profile.deck.active.id, saved.id, false)).toBe(false)
+    expect(canRememberDeckCard(profile.deck.active.id, fallback.id, false)).toBe(true)
   })
 
   it('keeps the vote when a newly known layout would hide the restored card', () => {
