@@ -15,6 +15,7 @@ export interface Build {
   credit: string
   url: string
   blurb?: string
+  flair?: string
   price?: number
   layout?: string
   caseMaterial?: string
@@ -23,6 +24,8 @@ export interface Build {
   switchType?: string
   switchTypes?: string[]
   switches?: string
+  switchForce?: string
+  switchTravel?: string
   keycapProfile?: string
   keycapMaterial?: string
   keycaps?: string
@@ -30,6 +33,7 @@ export interface Build {
   sound?: string
   media?: Media
   board?: string
+  databaseLinks?: { label: string; url: string }[]
 }
 
 export interface Vote {
@@ -70,11 +74,11 @@ export const defaultFilters = (): Filters => ({
   soundOnly: false,
 })
 
-export function hasPlayableMedia(build: Build) {
+export function hasPlayableMedia(build: Pick<Build, 'media'>) {
   return build.media?.type === 'video' || build.media?.type === 'embed'
 }
 
-export function matches(build: Build, filters: Filters) {
+export function matches(build: Omit<Build, 'source'>, filters: Filters) {
   if (filters.max < MAX_BUDGET && (build.price === undefined || build.price > filters.max)) return false
   if (filters.soundOnly && !hasPlayableMedia(build)) return false
   return FILTER_GROUPS.every(([, field]) => {
@@ -94,6 +98,8 @@ export function specs(build: Build) {
     ['Plate', build.plate],
     ['Switches', build.switches],
     ['Switch type', build.switchType],
+    ['Switch actuation force', build.switchForce],
+    ['Switch total travel', build.switchTravel],
     ['Keycaps', build.keycaps],
     ['Keycap profile', build.keycapProfile],
     ['Keycap material', build.keycapMaterial],

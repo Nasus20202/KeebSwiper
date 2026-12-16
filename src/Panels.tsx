@@ -1,6 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { useEffect, useState } from 'react'
 import { Heart, Keyboard, Sparkles, Star, UserRound } from 'lucide-react'
+import type { CatalogItem } from './catalog'
 import {
   defaultFilters,
   FILTER_GROUPS,
@@ -86,6 +87,13 @@ export function Detail({ build, back, autoSound }: { build: Build; back: () => v
           ))}
         </dl>
         {enrichment && <ExternalLink href={enrichment.url}>Board specs from KeyboarDB</ExternalLink>}
+        {build.databaseLinks
+          ?.filter(({ url }) => enrichment?.url !== url)
+          .map(({ label, url }) => (
+            <div key={url}>
+              <ExternalLink href={url}>Specs from {label}</ExternalLink>
+            </div>
+          ))}
         <h2 className="section-title">Sound profile</h2>
         <p className="muted">{build.sound || 'Unknown'}</p>
       </div>
@@ -334,6 +342,7 @@ export function Suggestions({
   votedIds,
   saved,
   available,
+  catalog = [],
   save,
   open,
   query,
@@ -349,6 +358,7 @@ export function Suggestions({
   votedIds: ReadonlySet<string>
   saved: Build[]
   available: Build[]
+  catalog?: CatalogItem[]
   save: (build: Build) => void
   open: (build: Build) => void
   query: string
@@ -369,6 +379,14 @@ export function Suggestions({
         return build ? [{ build, rec }] : []
       })
       .slice(0, 4) ?? []
+  const catalogById = new Map(
+    catalog.filter((item) => item.name.toLowerCase().includes(query.toLowerCase())).map((item) => [item.id, item]),
+  )
+  const catalogResults =
+    model?.recommendations.flatMap((rec) => {
+      const item = catalogById.get(rec.id)
+      return item ? [{ item, rec }] : []
+    }) ?? []
   return (
     <section className="panel">
       <div className="eyebrow">Made for your taste</div>
@@ -420,6 +438,35 @@ export function Suggestions({
           </small>
         )}
       </form>
+      {(['keyboard', 'switch'] as const).map((kind) => {
+        const entries = catalogResults.filter(({ item }) => item.kind === kind)
+        const providers = [...new Set(entries.map(({ item }) => item.credit))]
+        const picked = [
+          ...providers.map((provider) => entries.find(({ item }) => item.credit === provider)!),
+          ...entries,
+        ]
+          .filter((entry, index, all) => all.indexOf(entry) === index)
+          .slice(0, 4)
+        return (
+          picked.length > 0 && (
+            <section key={kind} className="filter-group">
+              <h2 className="section-title">
+                {kind === 'keyboard' ? 'Keyboards from the databases' : 'Switches from the databases'}
+              </h2>
+              <ul>
+                {picked.map(({ item, rec }) => (
+                  <li key={item.id}>
+                    <strong>{item.name}</strong> · <ExternalLink href={item.url}>{item.credit}</ExternalLink>
+                    <p className="muted">
+                      {rec.reasons.length ? 'Why: ' + rec.reasons.join(' / ') : 'Explore something new'}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )
+        )
+      })}
       {modelError ? (
         <Empty title="Model unavailable" note="Reload the app to try starting the on-device model again." />
       ) : !model ? (

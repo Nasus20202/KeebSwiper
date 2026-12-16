@@ -1,0 +1,16 @@
+{
+  "switches": [
+    {
+      "id": "ff4ec854-63de-49f2-aca6-8ac0e8748665",
+      "name": "Wingtree Nezuko Light",
+      "manufacturer": "Wingtree",
+      "switch_type": "Tactile",
+      "actuation_force": "38",
+      "actuation_force_unit": "gf",
+      "total_travel": "4",
+      "total_travel_unit": "mm",
+      "silent": null
+    }
+  ],
+  "pagination": { "page": 1, "limit": 20, "total": 1093, "totalPages": 55, "hasNext": true }
+}

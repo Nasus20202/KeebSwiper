@@ -73,7 +73,8 @@ export function addVote(votes: Vote[], vote: Vote) {
   return votes.some((previous) => previous.build.id === vote.build.id) ? votes : [...votes, vote]
 }
 
-export function undoVote(profile: LocalProfile, build: Build) {
+export function undoVote(profile: LocalProfile, votedBuild: Build, resolve = (build: Build) => build) {
+  const build = resolve(votedBuild)
   if (!sourceIncludesBuild(profile.sources, build) || !matches(build, profile.filters)) return profile
   return {
     ...profile,

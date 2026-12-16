@@ -62,6 +62,20 @@ fn public_reddit(url: &reqwest::Url) -> bool {
         || matches!(path.as_slice(), ["", "r", name, "hot" | "search", ".rss"] if subreddit(name))
 }
 
+fn keylabdb_request(url: &reqwest::Url, path: &[&str]) -> bool {
+    if url.host_str() != Some("www.keylabdb.com")
+        || !matches!(path, ["", "api", "keyboards" | "switches"])
+    {
+        return false;
+    }
+    let mut query = url.query_pairs();
+    matches!(query.next(), Some((key, value)) if key == "page" && value.parse::<u16>().is_ok_and(|page| (1..=500).contains(&page)))
+        && matches!(query.next(), Some((key, value)) if key == "limit" && value == "20")
+        && matches!(query.next(), Some((key, value)) if key == "sortBy" && value == "created_at")
+        && matches!(query.next(), Some((key, value)) if key == "sortOrder" && value == "desc")
+        && query.next().is_none()
+}
+
 #[tauri::command]
 async fn source_request(
     client: tauri::State<'_, reqwest::Client>,
@@ -85,6 +99,7 @@ async fn source_request(
             if handle.strip_prefix('@').is_some_and(|name| slug(name, 64)) => {}
         (Some("www.youtube.com"), ["", "channel", id, "shorts"], false) if slug(id, 64) => {}
         (_, _, false) if keyboardb_page(&url, &path) => {}
+        (_, _, false) if keylabdb_request(&url, &path) => {}
         _ => return Err("Unsupported source URL".into()),
     }
 
@@ -143,7 +158,10 @@ fn open_external(app: tauri::AppHandle, url: String) -> Result<(), String> {
         || (!matches!(
             parsed.host_str(),
             Some("www.reddit.com" | "www.youtube.com")
-        ) && !keyboardb_page(&parsed, &parsed.path().split('/').collect::<Vec<_>>()))
+        ) && !keyboardb_page(&parsed, &parsed.path().split('/').collect::<Vec<_>>())
+            && !(parsed.host_str() == Some("www.keylabdb.com")
+                && matches!(parsed.path(), "/en/keyboards" | "/en/switches")
+                && parsed.query().is_none()))
     {
         return Err("Unsupported source URL".into());
     }
