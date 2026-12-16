@@ -426,6 +426,7 @@ function App() {
             autoSound={profile.autoSound}
             sourceSettings={sourceSettings}
             notes={feed.notes}
+            redditAttempts={feed.redditAttempts}
             loading={loading}
             saveSources={(sources: SourcesConfig) => {
               changeProfile((previous) => ({

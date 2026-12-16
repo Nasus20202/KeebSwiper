@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { DOMParser } from '@xmldom/xmldom'
 import * as tauri from '@tauri-apps/api/core'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -615,7 +616,7 @@ describe('configured sources', () => {
     async (query) => {
       const fixture = readFileSync(new URL('./fixtures/reddit-media-listing.json', import.meta.url), 'utf8')
       const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
-      const invoke = vi.spyOn(tauri, 'invoke').mockResolvedValue(fixture)
+      const invoke = vi.spyOn(tauri, 'invoke').mockResolvedValue({ status: 200, body: fixture })
       try {
         const config = defaultSources()
         config.Reddit.input = 'CustomKeyboards'
@@ -646,6 +647,71 @@ describe('configured sources', () => {
       }
     },
   )
+
+  it.each(['', 'gasket'])('loads Atom media after both native JSON endpoints fail for "%s"', async (query) => {
+    const body = readFileSync(new URL('./fixtures/reddit-media-feed.xml', import.meta.url), 'utf8')
+    const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
+    const invoke = vi
+      .spyOn(tauri, 'invoke')
+      .mockRejectedValueOnce('HTTP 403')
+      .mockRejectedValueOnce('HTTP 302')
+      .mockResolvedValueOnce({ status: 200, body })
+    vi.stubGlobal('DOMParser', DOMParser)
+    try {
+      const config = defaultSources()
+      config.Reddit.input = 'CustomKeyboards'
+      config['YouTube Shorts'].enabled = false
+      const feed = await fetchFeed(config, new AbortController().signal, query)
+      const attempted = invoke.mock.calls.map(([, { url }]) => new URL(url))
+      expect(attempted.map((url) => url.hostname)).toEqual(['www.reddit.com', 'old.reddit.com', 'www.reddit.com'])
+      expect(attempted[2].pathname).toBe('/r/CustomKeyboards/' + (query ? 'search/' : '') + '.rss')
+      expect(attempted[2].searchParams.get('q')).toBe(query || null)
+      expect(feed.builds.map((build) => build.media)).toEqual([
+        {
+          type: 'gallery',
+          urls: [
+            'https://i.redd.it/example-image.jpg',
+            'https://preview.redd.it/example-second.jpg?width=640&format=pjpg',
+          ],
+        },
+        {
+          type: 'video',
+          url: 'https://v.redd.it/example/HLSPlaylist.m3u8',
+          hls: 'https://v.redd.it/example/HLSPlaylist.m3u8',
+        },
+        { type: 'image', url: 'https://preview.redd.it/example-video.jpg' },
+      ])
+      expect(feed.redditAttempts).toContain(
+        `old.reddit.com/r/CustomKeyboards/${query ? 'search' : 'hot'}.json (HTTP 302)`,
+      )
+      expect(feed.redditAttempts).toContain(attempted[2].host + attempted[2].pathname + ' (HTTP 200)')
+      expect(feed.builds.find(({ id }) => id === 'reddit:fixturevideo')).toMatchObject({
+        board: 'Keychron Q1 HE',
+        keycaps: 'GMK Dots',
+        switches: 'Oil King',
+      })
+    } finally {
+      vi.unstubAllGlobals()
+      invoke.mockRestore()
+      native.mockRestore()
+    }
+  })
+
+  it('stops native fallback requests when Reddit rate-limits the current listing', async () => {
+    const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
+    const invoke = vi.spyOn(tauri, 'invoke').mockRejectedValue('HTTP 429')
+    try {
+      const config = defaultSources()
+      config.Reddit.input = 'CustomKeyboards'
+      config['YouTube Shorts'].enabled = false
+      const feed = await fetchFeed(config, new AbortController().signal)
+      expect(invoke).toHaveBeenCalledTimes(1)
+      expect(feed.redditAttempts).toEqual(['www.reddit.com/r/CustomKeyboards/hot.json (HTTP 429)'])
+    } finally {
+      invoke.mockRestore()
+      native.mockRestore()
+    }
+  })
 
   it('explains native Reddit OAuth failure even if the public listing is also blocked', async () => {
     const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)

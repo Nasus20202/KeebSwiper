@@ -22,6 +22,7 @@ export const defaultSources = (): SourcesConfig => ({
 export type Feed = {
   builds: Build[]
   notes: Partial<Record<SocialSource, string>>
+  redditAttempts?: string[]
   unavailable?: boolean
   more?: () => Promise<Feed>
 }
@@ -120,6 +121,56 @@ export function parseRedditPosts(response: unknown, subreddit: string): Build[] 
         flair: post.link_flair_text?.slice(0, 200),
         media,
         ...extractSpecs({ title: post.title, flair: post.link_flair_text, selftext: post.selftext }),
+      },
+    ]
+  })
+}
+
+function redditFeedMedia(entry: Element, html: string): Media | undefined {
+  const embedded = [...html.matchAll(/<(?:a|img|source|video)\b[^>]*?\s(?:href|src)\s*=\s*["']([^"'<>]+)["']/gi)].map(
+    (match) => match[1],
+  )
+  const tagged = ['media:thumbnail', 'media:content', 'enclosure'].flatMap((tag) =>
+    Array.from(entry.getElementsByTagName(tag), (element) => element.getAttribute('url') ?? ''),
+  )
+  const urls = [...embedded, ...tagged]
+  const clips = urls.flatMap((url) => providerUrl(url, ['v.redd.it']) ?? [])
+  const fallback = clips.find((url) => new URL(url).pathname.endsWith('.mp4'))
+  const hls = clips.find((url) => new URL(url).pathname.endsWith('.m3u8'))
+  if (fallback || hls) return { type: 'video', url: fallback ?? hls!, hls }
+  const images = [...new Set(urls.flatMap((url) => redditImage(url) ?? []))]
+  if (images.length > 1) return { type: 'gallery', urls: images }
+  if (images.length) return { type: 'image', url: images[0] }
+}
+
+export function parseRedditFeed(xml: string, subreddit: string): Build[] {
+  const doc = new DOMParser().parseFromString(xml, 'application/xml')
+  const root = doc.documentElement
+  if (!root || !['feed', 'rss'].includes(root.localName) || doc.getElementsByTagName('parsererror').length)
+    throw new Error('Invalid Reddit feed')
+  return Array.from(root.getElementsByTagName(root.localName === 'feed' ? 'entry' : 'item')).flatMap((entry) => {
+    const child = (name: string) => entry.getElementsByTagName(name)[0]
+    const href = child('link')?.getAttribute('href') || child('link')?.textContent?.trim()
+    const url = providerUrl(href ?? undefined, ['www.reddit.com', 'old.reddit.com', 'reddit.com'])
+    const title = child('title')?.textContent?.trim()
+    if (!url || !title) return []
+    const match = new URL(url).pathname.match(/^\/r\/(\w+)\/comments\/(\w+)(?:\/|$)/)
+    if (!match) return []
+    const html = child('content')?.textContent || child('description')?.textContent || ''
+    const body = html
+      .replace(/<br\b[^>]*>|<\/(?:p|li)\s*>/gi, '\n')
+      .replace(/<[^>]*>/g, ' ')
+      .trim()
+    return [
+      {
+        id: 'reddit:' + match[2],
+        name: title,
+        credit: 'r/' + match[1],
+        source: 'Reddit',
+        redditFeed: subreddit,
+        url: 'https://www.reddit.com' + new URL(url).pathname,
+        media: redditFeedMedia(entry, html),
+        ...extractSpecs({ title, selftext: body }),
       },
     ]
   })
@@ -231,6 +282,15 @@ async function request(url: URL, signal: AbortSignal, bearer?: string): Promise<
   return result.text()
 }
 
+async function redditRequest(url: URL, signal: AbortSignal, bearer?: string) {
+  signal.throwIfAborted()
+  if (isTauri())
+    return invoke<{ status: number; body: string }>('source_request', { url: url.href, bearer, withStatus: true })
+  const response = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) })
+  if (!response.ok) throw new Error('HTTP ' + response.status)
+  return { status: response.status, body: await response.text() }
+}
+
 async function json(url: URL, signal: AbortSignal, bearer?: string): Promise<unknown> {
   return JSON.parse(await request(url, signal, bearer))
 }
@@ -239,7 +299,13 @@ const failure = (error: unknown) => {
   const message = typeof error === 'string' ? error : error instanceof Error ? error.message : ''
   return /^HTTP \d{3}$/.test(message) ? ' (' + message + ')' : ''
 }
-type SourceResult = { builds: Build[]; note: string; unavailable?: boolean; cursors?: Record<string, string> }
+type SourceResult = {
+  builds: Build[]
+  note: string
+  unavailable?: boolean
+  cursors?: Record<string, string>
+  redditAttempts?: string[]
+}
 
 let oauth: { id: string; expires: number; token: Promise<string> } | undefined
 function redditToken(id: string) {
@@ -279,33 +345,70 @@ async function reddit(
       oauthNote = 'Reddit OAuth unavailable' + failure(error) + '; trying public listings. '
     }
   }
-  const results = await Promise.allSettled(
+  const native = isTauri()
+  const results = await Promise.all(
     names.map(async (name) => {
-      const base = 'https://' + (token ? 'oauth.reddit.com' : 'www.reddit.com') + '/r/' + name
-      const path = (query ? 'search' : 'hot') + (token ? '' : '.json')
       const params: Record<string, string> = { limit: '12', raw_json: '1' }
       if (query) Object.assign(params, { q: query, restrict_sr: 'on', sort: 'relevance' })
       if (cursors) params.after = cursors[name]
-      const listing = await json(endpoint(base + '/' + path, params), signal, token)
-      const after = (listing as { data?: { after?: string } } | null)?.data?.after
-      return {
-        builds: parseRedditPosts(listing, name),
-        after: typeof after === 'string' && after !== cursors?.[name] ? after : '',
-        name,
+      const action = query ? 'search' : 'hot'
+      const endpoints = [
+        ...(token ? [{ host: 'oauth.reddit.com', path: action, bearer: token }] : []),
+        { host: 'www.reddit.com', path: action + '.json' },
+        ...(native
+          ? [
+              { host: 'old.reddit.com', path: action + '.json' },
+              ...(!cursors ? [{ host: 'www.reddit.com', path: query ? 'search/.rss' : '.rss' }] : []),
+            ]
+          : []),
+      ]
+      const attempts: string[] = []
+      const errors: string[] = []
+      for (const { host, path, bearer } of endpoints) {
+        const url = endpoint(`https://${host}/r/${name}/${path}`, params)
+        const label = url.host + url.pathname
+        let status = ''
+        try {
+          signal.throwIfAborted()
+          const response = await redditRequest(url, signal, bearer)
+          status = 'HTTP ' + response.status
+          let builds: Build[]
+          let after: unknown
+          if (path.endsWith('.rss')) {
+            builds = parseRedditFeed(response.body, name)
+          } else {
+            const listing = JSON.parse(response.body)
+            if (!Array.isArray(listing?.data?.children)) throw new Error('Invalid Reddit listing')
+            builds = parseRedditPosts(listing, name)
+            after = listing.data.after
+          }
+          attempts.push(label + ' (' + status + ')')
+          return {
+            builds,
+            after: typeof after === 'string' && after !== cursors?.[name] ? after : '',
+            name,
+            attempts,
+            errors,
+            ok: true,
+          }
+        } catch (error) {
+          signal.throwIfAborted()
+          const http = failure(error).replace(/[()]/g, '').trim()
+          errors.push(http)
+          attempts.push(label + ' (' + (http || (status ? status + ', invalid response' : 'request failed')) + ')')
+          if (http === 'HTTP 429') break
+        }
       }
+      return { builds: [], name, attempts, errors, ok: false }
     }),
   )
-  const builds = results.flatMap((result) => (result.status === 'fulfilled' ? result.value.builds : []))
-  const next = Object.fromEntries(
-    results.flatMap((result) =>
-      result.status === 'fulfilled' && result.value.after ? [[result.value.name, result.value.after]] : [],
-    ),
-  )
-  const errors = results.filter((result) => result.status === 'rejected')
+  const builds = results.flatMap((result) => result.builds)
+  const next = Object.fromEntries(results.flatMap((result) => (result.after ? [[result.name, result.after]] : [])))
+  const errors = results.filter((result) => !result.ok)
   const note = errors.length
     ? builds.length
       ? 'Reddit: Some communities could not be loaded.'
-      : errors.every(({ reason }) => failure(reason) === ' (HTTP 403)')
+      : errors.every(({ errors }) => errors.includes('HTTP 403'))
         ? 'Reddit: Requests from this network were blocked.'
         : 'Reddit: Could not load posts on this network.'
     : builds.length
@@ -314,6 +417,7 @@ async function reddit(
   return {
     builds,
     note: oauthNote + note,
+    redditAttempts: results.flatMap(({ attempts }) => attempts),
     unavailable: errors.length === results.length,
     cursors: next,
   }
@@ -498,7 +602,7 @@ export async function fetchFeed(
 ): Promise<Feed> {
   const active = SOURCES.filter((source) => config[source].enabled && (!cursors || cursors[source]))
   const results = await Promise.all(
-    active.map(async (source) => {
+    active.map(async (source): Promise<SourceResult> => {
       try {
         return source === 'Reddit'
           ? await reddit(config, query, signal, cursors?.[source])
@@ -517,6 +621,7 @@ export async function fetchFeed(
   return {
     builds: mixBuilds(...results.map((result) => result.builds)),
     notes,
+    redditAttempts: results.find((result) => result.redditAttempts)?.redditAttempts,
     unavailable: results.length > 0 && results.every((result) => result.unavailable),
     more: Object.keys(next).length ? () => fetchFeed(config, signal, query, next) : undefined,
   }

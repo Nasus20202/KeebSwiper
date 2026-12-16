@@ -189,11 +189,13 @@ export function FilterPanel({ filters, apply }: { filters: Filters; apply: (filt
 function SourcesPanel({
   sourceSettings,
   notes,
+  redditAttempts,
   loading,
   save,
 }: {
   sourceSettings: SourcesConfig
   notes: Feed['notes']
+  redditAttempts: Feed['redditAttempts']
   loading: boolean
   save: (sources: SourcesConfig) => void
 }) {
@@ -269,6 +271,9 @@ function SourcesPanel({
               )}
               {(loading || notes[source]) && (
                 <small role="status">{loading ? 'Loading sources…' : notes[source]}</small>
+              )}
+              {source === 'Reddit' && !loading && !!redditAttempts?.length && (
+                <small>Endpoints tried: {redditAttempts.join('; ')}.</small>
               )}
             </>
           )}
@@ -563,6 +568,7 @@ export function ProfilePanel({
   reset,
   sourceSettings,
   notes,
+  redditAttempts,
   loading,
   saveSources,
 }: {
@@ -573,6 +579,7 @@ export function ProfilePanel({
   reset: () => void
   sourceSettings: SourcesConfig
   notes: Feed['notes']
+  redditAttempts: Feed['redditAttempts']
   loading: boolean
   saveSources: (sources: SourcesConfig) => void
 }) {
@@ -628,7 +635,13 @@ export function ProfilePanel({
           onChange={(event) => setAutoSound(event.currentTarget.checked)}
         />
       </label>
-      <SourcesPanel sourceSettings={sourceSettings} notes={notes} loading={loading} save={saveSources} />
+      <SourcesPanel
+        sourceSettings={sourceSettings}
+        notes={notes}
+        redditAttempts={redditAttempts}
+        loading={loading}
+        save={saveSources}
+      />
       <h2 className="section-title">Your data</h2>
       <p className="muted">Swipes, likes, saved builds and filters stay in this app or browser. No account needed.</p>
       {confirm ? (
