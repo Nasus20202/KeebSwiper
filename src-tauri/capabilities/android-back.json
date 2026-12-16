@@ -1,0 +1,6 @@
+{
+  "identifier": "android-back",
+  "platforms": ["android"],
+  "webviews": ["main"],
+  "permissions": ["core:app:allow-register-listener", "core:app:allow-remove-listener", "core:app:allow-exit"]
+}
