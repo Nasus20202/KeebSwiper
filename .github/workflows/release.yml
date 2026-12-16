@@ -25,15 +25,30 @@ jobs:
           - platform: linux
             # renovate: datasource=github-runners depName=ubuntu
             runner: ubuntu-26.04
+            # Build against the older LTS libraries for compatibility with older distributions.
+            # renovate: datasource=docker depName=ubuntu
+            image: ubuntu:22.04@sha256:bac26e1aea1b05d776ee5ea7e107282e40418d3c44270a0e736f12554c5213a1
           - platform: windows
             # renovate: datasource=github-runners depName=windows
             runner: windows-2025
     runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.image || '' }}
     permissions:
       contents: read
     env:
       CARGO_INCREMENTAL: '0'
     steps:
+      - name: Install Linux packaging dependencies and Rustup
+        if: matrix.platform == 'linux'
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y build-essential ca-certificates curl file git \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev \
+            libfuse2 patchelf pkg-config rpm unzip wget xz-utils zstd
+          curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -43,11 +58,6 @@ jobs:
           node-version: 26.15.0
           cache: npm
       - run: npm ci
-      - name: Install Linux packaging dependencies
-        if: matrix.platform == 'linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libfuse2t64 patchelf rpm
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         if: matrix.platform == 'android'
         with:
@@ -83,7 +93,7 @@ jobs:
             ~/.cargo/git
             target
             ${{ runner.temp }}/wasm-bindgen
-          key: cargo-${{ matrix.runner }}-${{ runner.arch }}-${{ matrix.platform }}-${{ steps.android.outputs.versions }}-${{ hashFiles('Cargo.lock', 'package-lock.json', 'rust-toolchain.toml') }}
+          key: cargo-${{ matrix.runner }}-${{ runner.arch }}-${{ matrix.platform }}-${{ matrix.image }}-${{ steps.android.outputs.versions }}-${{ hashFiles('Cargo.lock', 'package-lock.json', 'rust-toolchain.toml') }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: matrix.platform == 'android'
         with:

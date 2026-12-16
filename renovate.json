@@ -6,12 +6,19 @@
       "customType": "regex",
       "managerFilePatterns": ["/^\\.github/workflows/release\\.yml$/"],
       "matchStrings": [
-        "# renovate: datasource=(?<datasource>github-runners) depName=(?<depName>\\w+)\\s+runner: \\w+-(?<currentValue>[\\d.]+)"
+        "# renovate: datasource=(?<datasource>github-runners) depName=(?<depName>\\w+)\\s+runner: \\w+-(?<currentValue>[\\d.]+)",
+        "# renovate: datasource=(?<datasource>docker) depName=(?<depName>\\w+)\\s+image: \\w+:(?<currentValue>[\\d.]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],
-      "versioningTemplate": "docker"
+      "versioningTemplate": "{{#if (equals datasource 'github-runners')}}docker{{/if}}"
     }
   ],
   "packageRules": [
+    {
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["ubuntu"],
+      "allowedVersions": "22.04"
+    },
     {
       "matchManagers": ["github-actions"],
       "matchDatasources": ["java-version"],
