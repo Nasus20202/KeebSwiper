@@ -307,16 +307,34 @@ type SourceResult = {
   redditAttempts?: string[]
 }
 
-let oauth: { id: string; expires: number; token: Promise<string> } | undefined
+const deviceIdKey = 'keebswiper.reddit.deviceId'
+function redditDeviceId() {
+  try {
+    const saved = localStorage.getItem(deviceIdKey)
+    if (saved && /^[a-f0-9]{32}$/.test(saved)) return saved
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+      byte.toString(16).padStart(2, '0'),
+    ).join('')
+    localStorage.setItem(deviceIdKey, id)
+    return id
+  } catch {
+    return 'DO_NOT_TRACK_THIS_DEVICE'
+  }
+}
+
+let oauth: { id: string; expires: number; token: Promise<string>; accessToken?: string } | undefined
 function redditToken(id: string) {
   if (oauth?.id === id && oauth.expires > Date.now()) return oauth.token
-  const entry = {
+  const entry: NonNullable<typeof oauth> = {
     id,
     expires: Infinity,
-    token: invoke<{ access_token: string; expires_in?: number }>('reddit_access_token', { clientId: id })
+    token: invoke<{ access_token: string; expires_in?: number }>('reddit_access_token', {
+      clientId: id,
+      deviceId: redditDeviceId(),
+    })
       .then((result) => {
         entry.expires = Date.now() + Math.max(0, (result.expires_in ?? 3600) - 60) * 1000
-        return result.access_token
+        return (entry.accessToken = result.access_token)
       })
       .catch((error: unknown) => {
         if (oauth === entry) oauth = undefined
@@ -394,6 +412,7 @@ async function reddit(
         } catch (error) {
           signal.throwIfAborted()
           const http = failure(error).replace(/[()]/g, '').trim()
+          if (http === 'HTTP 401' && bearer && oauth?.id === clientId && oauth.accessToken === bearer) oauth = undefined
           errors.push(http)
           attempts.push(label + ' (' + (http || (status ? status + ', invalid response' : 'request failed')) + ')')
           if (http === 'HTTP 429') break

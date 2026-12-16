@@ -722,13 +722,66 @@ describe('configured sources', () => {
       config.redditClientId = 'fixture-client'
       config['YouTube Shorts'].enabled = false
       const feed = await fetchFeed(config, new AbortController().signal)
-      expect(invoke).toHaveBeenNthCalledWith(1, 'reddit_access_token', { clientId: 'fixture-client' })
+      expect(invoke).toHaveBeenNthCalledWith(1, 'reddit_access_token', {
+        clientId: 'fixture-client',
+        deviceId: 'DO_NOT_TRACK_THIS_DEVICE',
+      })
       expect(invoke).toHaveBeenNthCalledWith(2, 'source_request', expect.objectContaining({ bearer: undefined }))
       expect(feed.notes.Reddit).toContain('Reddit OAuth unavailable (HTTP 403); trying public listings.')
       expect(feed.notes.Reddit).toContain('Requests from this network were blocked.')
     } finally {
       invoke.mockRestore()
       native.mockRestore()
+    }
+  })
+
+  it('reuses the device ID while caching and refreshing an approved Reddit app token', async () => {
+    const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
+    const storage = new Map()
+    vi.stubGlobal('localStorage', {
+      getItem: (key) => storage.get(key),
+      setItem: (key, value) => storage.set(key, value),
+    })
+    let time = 1_000
+    let issued = 0
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => time)
+    const invoke = vi
+      .spyOn(tauri, 'invoke')
+      .mockImplementation(async (command) =>
+        command === 'reddit_access_token'
+          ? { access_token: 'fixture-token-' + ++issued, expires_in: 120 }
+          : { status: 200, body: JSON.stringify(listing([])) },
+      )
+    try {
+      const config = defaultSources()
+      config.Reddit.input = 'CustomKeyboards'
+      config.redditClientId = 'approved-fixture'
+      config['YouTube Shorts'].enabled = false
+      const signal = new AbortController().signal
+      const first = await fetchFeed(config, signal)
+      await fetchFeed(config, signal, 'gasket')
+      time += 61_000
+      await fetchFeed(config, signal)
+      const grants = invoke.mock.calls.filter(([command]) => command === 'reddit_access_token')
+      expect(grants).toEqual([
+        ['reddit_access_token', { clientId: 'approved-fixture', deviceId: expect.stringMatching(/^[a-f0-9]{32}$/) }],
+        grants[0],
+      ])
+      expect(
+        invoke.mock.calls
+          .filter(([command]) => command === 'source_request')
+          .map(([, args]) => [new URL(args.url).origin, new URL(args.url).pathname, args.bearer]),
+      ).toEqual([
+        ['https://oauth.reddit.com', '/r/CustomKeyboards/hot', 'fixture-token-1'],
+        ['https://oauth.reddit.com', '/r/CustomKeyboards/search', 'fixture-token-1'],
+        ['https://oauth.reddit.com', '/r/CustomKeyboards/hot', 'fixture-token-2'],
+      ])
+      expect(first.redditAttempts).toEqual(['oauth.reddit.com/r/CustomKeyboards/hot (HTTP 200)'])
+    } finally {
+      invoke.mockRestore()
+      now.mockRestore()
+      native.mockRestore()
+      vi.unstubAllGlobals()
     }
   })
 

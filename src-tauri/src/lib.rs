@@ -5,15 +5,19 @@ use tauri_plugin_opener::OpenerExt;
 async fn reddit_access_token(
     client: tauri::State<'_, reqwest::Client>,
     client_id: String,
+    device_id: String,
 ) -> Result<serde_json::Value, String> {
     if !slug(&client_id, 64) {
         return Err("Invalid Reddit client ID".into());
+    }
+    if !(20..=50).contains(&device_id.len()) || !slug(&device_id, 50) {
+        return Err("Invalid Reddit device ID".into());
     }
     let response = client
         .post("https://www.reddit.com/api/v1/access_token")
         .basic_auth(client_id, Some(""))
         .header("Content-Type", "application/x-www-form-urlencoded")
-        .body("grant_type=https%3A%2F%2Foauth.reddit.com%2Fgrants%2Finstalled_client&device_id=DO_NOT_TRACK_THIS_DEVICE&scope=read")
+        .body(format!("grant_type=https%3A%2F%2Foauth.reddit.com%2Fgrants%2Finstalled_client&device_id={device_id}&scope=read"))
         .send()
         .await
         .map_err(|_| "Could not connect to Reddit OAuth")?;
