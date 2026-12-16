@@ -1,0 +1,46 @@
+{
+  "name": "keebswiper",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26.15.0"
+  },
+  "scripts": {
+    "engine": "node scripts/build-engine.mjs",
+    "dev": "npm run engine && vite --host 0.0.0.0",
+    "build": "npm run engine && npm run typecheck && vite build",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run engine && vitest run",
+    "preview": "vite preview --host 0.0.0.0",
+    "icons": "tauri icon design/icon.svg",
+    "pretauri": "npm run icons",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.13.0",
+    "hls.js": "1.7.5",
+    "lucide-react": "1.93.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@babel/core": "8.1.8",
+    "@babel/eslint-parser": "8.1.8",
+    "@eslint/js": "10.0.1",
+    "@tauri-apps/cli": "2.13.1",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "eslint": "10.17.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "globals": "17.15.0",
+    "prettier": "3.10.3",
+    "typescript": "7.0.2",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
+  }
+}

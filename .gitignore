@@ -1,0 +1,14 @@
+/dist/
+/node_modules/
+/target/
+/src-tauri/gen/schemas/
+/src-tauri/icons/
+/src-tauri/gen/android/
+/src/engine/generated/
+/.idea/
+/.gradle/
+**/local.properties
+**/.gradle/
+**/.kotlin/
+**/app/build/
+*.local

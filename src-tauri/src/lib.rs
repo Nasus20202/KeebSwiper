@@ -1,0 +1,149 @@
+use std::time::Duration;
+use tauri_plugin_opener::OpenerExt;
+
+#[tauri::command]
+async fn reddit_access_token(
+    client: tauri::State<'_, reqwest::Client>,
+    client_id: String,
+) -> Result<serde_json::Value, String> {
+    if !slug(&client_id, 64) {
+        return Err("Invalid Reddit client ID".into());
+    }
+    let response = client
+        .post("https://www.reddit.com/api/v1/access_token")
+        .basic_auth(client_id, Some(""))
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body("grant_type=https%3A%2F%2Foauth.reddit.com%2Fgrants%2Finstalled_client&device_id=DO_NOT_TRACK_THIS_DEVICE&scope=read")
+        .send()
+        .await
+        .map_err(|_| "Could not connect to Reddit OAuth")?;
+    let body = source_body(response).await?;
+    let data: serde_json::Value =
+        serde_json::from_str(&body).map_err(|_| "Invalid Reddit OAuth response")?;
+    if data["access_token"].as_str().is_none() {
+        return Err("Reddit did not issue an access token".into());
+    }
+    Ok(data)
+}
+
+fn slug(value: &str, max: usize) -> bool {
+    !value.is_empty()
+        && value.len() <= max
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+}
+
+#[tauri::command]
+async fn source_request(
+    client: tauri::State<'_, reqwest::Client>,
+    url: String,
+    bearer: Option<String>,
+) -> Result<String, String> {
+    let url = reqwest::Url::parse(&url).map_err(|_| "Invalid source URL")?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.fragment().is_some()
+    {
+        return Err("Unsupported source URL".into());
+    }
+
+    let path: Vec<_> = url.path().split('/').collect();
+    match (url.host_str(), path.as_slice(), bearer.is_some()) {
+        (Some("www.reddit.com"), ["", "r", name, "hot.json" | "search.json"], false)
+        | (Some("oauth.reddit.com"), ["", "r", name, "hot" | "search"], true)
+            if (2..=21).contains(&name.len())
+                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') => {}
+        (Some("www.youtube.com"), ["", "results"], false)
+        | (Some("www.youtube.com"), ["", "feeds", "videos.xml"], false)
+        | (Some("www.googleapis.com"), ["", "youtube", "v3", "search"], false) => {}
+        (Some("www.youtube.com"), ["", handle, "shorts"], false)
+            if handle.strip_prefix('@').is_some_and(|name| slug(name, 64)) => {}
+        (Some("www.youtube.com"), ["", "channel", id, "shorts"], false) if slug(id, 64) => {}
+        _ => return Err("Unsupported source URL".into()),
+    }
+
+    let mut request = client.get(url);
+    if let Some(token) = bearer {
+        request = request.bearer_auth(token);
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|_| "Could not connect to the source")?;
+    source_body(response).await
+}
+
+async fn source_body(mut response: reqwest::Response) -> Result<String, String> {
+    if !response.status().is_success() {
+        return Err(format!("HTTP {}", response.status().as_u16()));
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "Could not read source response")?
+    {
+        if body.len() + chunk.len() > 6_000_000 {
+            return Err("Source response exceeded size limit".into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    String::from_utf8(body).map_err(|_| "Source returned invalid text".into())
+}
+
+#[tauri::command]
+fn open_external(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    let parsed = tauri::Url::parse(&url).map_err(|_| "Invalid URL")?;
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port().is_some()
+        || !matches!(
+            parsed.host_str(),
+            Some("www.reddit.com" | "www.youtube.com")
+        )
+    {
+        return Err("Unsupported source URL".into());
+    }
+    app.opener()
+        .open_url(parsed.as_str(), None::<&str>)
+        .map_err(|_| "Could not open the link".into())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent("KeebSwiper/0.1 (github.com/Nasus20202/KeebSwiper)");
+    #[cfg(target_os = "android")]
+    let client = {
+        let roots = rustls::RootCertStore {
+            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+        };
+        let tls = rustls::ClientConfig::builder_with_provider(
+            rustls::crypto::aws_lc_rs::default_provider().into(),
+        )
+        .with_safe_default_protocol_versions()
+        .expect("default TLS versions")
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+        client.tls_backend_preconfigured(tls)
+    };
+    let client = client
+        .build()
+        .expect("failed to initialize the HTTP client");
+    tauri::Builder::default()
+        .manage(client)
+        .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![
+            source_request,
+            reddit_access_token,
+            open_external
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running KeebSwiper");
+}

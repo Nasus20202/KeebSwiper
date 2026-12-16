@@ -1,0 +1,24 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "KeebSwiper",
+  "version": "0.1.0",
+  "identifier": "io.github.nasus20202.keebswiper",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:1420",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "windows": [{ "title": "KeebSwiper", "width": 590, "height": 890, "minWidth": 320, "minHeight": 520 }],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https://i.redd.it https://preview.redd.it https://i.ytimg.com data:; media-src 'self' blob: https://v.redd.it; connect-src 'self' ipc: http://ipc.localhost https://v.redd.it; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "iOS": { "minimumSystemVersion": "17.4" }
+  }
+}
