@@ -554,6 +554,42 @@ describe('configured sources', () => {
     }
   })
 
+  it('keeps InnerTube continuations on empty pages but stops after two consecutive follow-ups', async () => {
+    const fixture = readFileSync(new URL('./fixtures/youtube-innertube-shorts.json', import.meta.url), 'utf8')
+    const empty = (token) => ({
+      contents: [{ continuationItemRenderer: { continuationEndpoint: { continuationCommand: { token } } } }],
+    })
+    const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
+    const invoke = vi.spyOn(tauri, 'invoke').mockImplementation(async (command, { continuation }) => {
+      if (command === 'source_request') return ''
+      if (continuation === 'first-empty') return fixture
+      const next = { 'fixture-page-2': 'page-3', 'page-3': 'page-4', 'page-4': 'page-5' }
+      return JSON.stringify(empty(next[continuation] ?? 'first-empty'))
+    })
+    try {
+      const config = defaultSources()
+      config.Reddit.enabled = false
+      const first = await fetchFeed(config, new AbortController().signal, 'keyboard sounds')
+      expect(first.builds).toEqual([])
+      const found = await first.more()
+      expect(found.builds.map((build) => build.id)).toEqual(['youtube:abcdefghijk'])
+      const emptyPage = await found.more()
+      expect(emptyPage.builds).toEqual([])
+      const secondEmptyPage = await emptyPage.more()
+      expect(secondEmptyPage.builds).toEqual([])
+      const lastPage = await secondEmptyPage.more()
+      expect(lastPage.more).toBeUndefined()
+      expect(
+        invoke.mock.calls
+          .filter(([command]) => command === 'youtube_shorts_search')
+          .map(([, args]) => args.continuation),
+      ).toEqual([undefined, 'first-empty', 'fixture-page-2', 'page-3', 'page-4'])
+    } finally {
+      native.mockRestore()
+      invoke.mockRestore()
+    }
+  })
+
   it('keeps posts and restored cards from an aggregate Reddit feed', () => {
     for (const aggregate of ['all', 'popular']) {
       const sources = defaultSources()

@@ -614,17 +614,21 @@ async function youtube(
       }
     )
   let innerSucceeded = false
+  let innerCursors: Record<string, string> | undefined
   if (!search && phrase && (!cursors || cursors.inner)) {
     try {
       signal.throwIfAborted()
       const raw = await invoke<string>('youtube_shorts_search', { query: phrase, continuation: cursors?.inner })
       const { builds, next } = parseInnerTubeShorts(JSON.parse(raw))
       innerSucceeded = true
+      const emptyPages = builds.length ? 0 : Number(cursors?.emptyPages ?? 0) + 1
+      if (next && next !== cursors?.inner && emptyPages <= 2)
+        innerCursors = { inner: next, emptyPages: String(emptyPages) }
       if (builds.length) {
         search = {
           builds,
           note: builds.length + ' YouTube Shorts loaded.',
-          cursors: next && next !== cursors?.inner ? { inner: next } : undefined,
+          cursors: innerCursors,
         }
       }
     } catch {
@@ -635,8 +639,9 @@ async function youtube(
     return (
       search ?? {
         builds: [],
-        note: note || 'No additional YouTube results.',
+        note: note || (innerCursors ? 'No Shorts on this page.' : 'No additional YouTube results.'),
         unavailable: !apiSucceeded && !innerSucceeded,
+        cursors: innerCursors,
       }
     )
   const publicSearch =
@@ -659,7 +664,7 @@ async function youtube(
   return {
     builds: allBuilds,
     unavailable: !apiSucceeded && !innerSucceeded && errors.length === results.length,
-    cursors: search?.cursors,
+    cursors: search?.cursors ?? innerCursors,
     note: allBuilds.length
       ? (search?.note ?? builds.length + ' YouTube Shorts loaded.')
       : errors.length

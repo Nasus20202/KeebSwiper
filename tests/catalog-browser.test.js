@@ -128,7 +128,7 @@ describe('catalog browser', () => {
       })
       expect(catalog).toMatchObject([{ id: board.id, price: 120, rawPrice: 120.49 }, { name: 'Next board' }])
       const migrated = JSON.parse(cache.get(key.replace('.v2.', '.v3.')))
-      expect(migrated).toMatchObject({ items: catalog, next: 6 })
+      expect(migrated).toMatchObject({ items: JSON.parse(JSON.stringify(catalog)), next: 6 })
     } finally {
       native.mockRestore()
       invoke.mockRestore()
