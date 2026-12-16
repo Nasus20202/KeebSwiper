@@ -1,4 +1,4 @@
-import { defaultFilters, matches, type Build, type Filters, type Vote } from './domain'
+import { defaultFilters, matches, wholeDollarPrice, type Build, type Filters, type Vote } from './domain'
 import { defaultSources, sourceIncludesBuild, type SourcesConfig } from './sources'
 
 export const STORAGE_KEY = 'keebswiper:v1'
@@ -12,6 +12,11 @@ export interface LocalProfile {
 }
 export type ProfileChange = (profile: LocalProfile) => LocalProfile
 
+function normalizeBuildPrice(build: Build): Build {
+  const price = wholeDollarPrice(build.price)
+  return price === build.price ? build : { ...build, price }
+}
+
 function restore(initial: LocalProfile, json: string): LocalProfile {
   const stored = JSON.parse(json) as Partial<LocalProfile>
   const sources = { ...defaultSources(), ...stored.sources }
@@ -19,7 +24,11 @@ function restore(initial: LocalProfile, json: string): LocalProfile {
     ...initial,
     ...stored,
     sources: JSON.stringify(sources) === JSON.stringify(initial.sources) ? initial.sources : sources,
-    saved: (stored.saved ?? []).filter((build) => typeof build === 'object' && build?.id),
+    votes: (stored.votes ?? initial.votes).map((vote) => ({ ...vote, build: normalizeBuildPrice(vote.build) })),
+    saved: (stored.saved ?? []).filter((build) => typeof build === 'object' && build?.id).map(normalizeBuildPrice),
+    deck: stored.deck?.active
+      ? { ...stored.deck, active: normalizeBuildPrice(stored.deck.active) }
+      : (stored.deck ?? initial.deck),
   }
 }
 
@@ -81,7 +90,10 @@ export function rateCatalogItem(profile: LocalProfile, build: Build, reaction: E
     return profile
   return {
     ...profile,
-    votes: [...profile.votes.filter((vote) => vote.build.id !== build.id), { build, reaction }],
+    votes: [
+      ...profile.votes.filter((vote) => vote.build.id !== build.id),
+      { build: normalizeBuildPrice(build), reaction },
+    ],
   }
 }
 

@@ -1,9 +1,10 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import { matches, type Build, type Filters, type Recommendation } from './domain'
+import { matches, wholeDollarPrice, type Build, type Filters, type Recommendation } from './domain'
 
 export type CatalogItem = Omit<Build, 'source'> & {
   kind: 'keyboard' | 'switch'
   aliases?: string[]
+  rawPrice?: number
 }
 
 export function filterCatalog(items: CatalogItem[], filters: Filters) {
@@ -63,7 +64,7 @@ function material(value: unknown) {
 
 function usd(value: unknown) {
   const parsed = typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
+  return parsed > 0 && wholeDollarPrice(parsed) !== undefined ? parsed : undefined
 }
 
 export function parseKeyboarDB(html: string): CatalogItem[] {
@@ -76,6 +77,7 @@ export function parseKeyboarDB(html: string): CatalogItem[] {
     const id = 'keyboardb:' + slug
     const url = keyboardb + '/' + slug
     const credit = 'KeyboarDB'
+    const rawPrice = usd(entry.p)
     return [
       {
         id,
@@ -88,7 +90,8 @@ export function parseKeyboarDB(html: string): CatalogItem[] {
         layout: layout(entry.ls),
         caseMaterial: material(entry.cm),
         switchType: spec(entry.sw),
-        price: usd(entry.p),
+        rawPrice,
+        price: wholeDollarPrice(rawPrice),
       },
     ]
   })
@@ -133,6 +136,7 @@ export function parseKeyLabDB(payload: unknown, endpoint: 'keyboards' | 'switche
     const prices = rows(entry.keyboard_vendors)
       .filter((vendor) => vendor.price_currency === 'USD')
       .flatMap((vendor) => usd(vendor.price_amount) ?? [])
+    const rawPrice = prices.length ? Math.min(...prices) : undefined
     return [
       {
         ...common,
@@ -147,7 +151,8 @@ export function parseKeyLabDB(payload: unknown, endpoint: 'keyboards' | 'switche
         switchType: spec(stock.switch_type),
         keycapMaterial: spec(entry.keycap_material),
         keycapProfile: spec(entry.keycap_profile),
-        price: prices.length ? Math.min(...prices) : undefined,
+        rawPrice,
+        price: wholeDollarPrice(rawPrice),
       },
     ]
   })
@@ -161,7 +166,7 @@ function cached(key: string, refresh: (last?: Cache) => Promise<Omit<Cache, 'exp
   let last: Cache | undefined
   try {
     const stored = JSON.parse(localStorage.getItem(storageKey) || 'null')
-    if (Array.isArray(stored?.items)) last = stored
+    if (Array.isArray(stored?.items)) last = { ...stored, items: normalizeCachedPrices(stored.items) }
   } catch {
     // Private storage can be unavailable.
   }
@@ -180,6 +185,13 @@ function cached(key: string, refresh: (last?: Cache) => Promise<Omit<Cache, 'exp
     .finally(() => pending.delete(key))
   pending.set(key, request)
   return request
+}
+
+function normalizeCachedPrices(items: CatalogItem[]) {
+  return items.map((item) => {
+    const price = wholeDollarPrice(item.price)
+    return price === item.price ? item : { ...item, rawPrice: item.rawPrice ?? usd(item.price), price }
+  })
 }
 
 export async function loadCatalog(): Promise<CatalogItem[]> {

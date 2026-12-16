@@ -92,7 +92,12 @@ export function matches(build: Omit<Build, 'source'>, filters: Filters) {
   })
 }
 
-export const money = (price: number) => `$${Math.round(price).toLocaleString('en-US')}`
+export const money = (price: number) => `$${price.toLocaleString('en-US')}`
+
+export function wholeDollarPrice(price: number | undefined) {
+  if (typeof price !== 'number' || !Number.isFinite(price) || price < 0 || price > 0xffffffff) return
+  return Math.round(price)
+}
 
 export function specs(build: Build) {
   return [

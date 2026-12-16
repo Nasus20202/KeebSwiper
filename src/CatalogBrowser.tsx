@@ -18,7 +18,8 @@ export function browseCatalog(items: CatalogItem[], kind: CatalogItem['kind'], q
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
   return items.filter((item) => {
     if (item.kind !== kind) return false
-    if (filters.maxPrice !== undefined && (item.price === undefined || item.price > filters.maxPrice)) return false
+    const price = item.rawPrice ?? item.price
+    if (filters.maxPrice !== undefined && (price === undefined || price > filters.maxPrice)) return false
     const searchable = [
       item.name,
       item.credit,
@@ -143,7 +144,13 @@ export function CatalogBrowser({
       <ul className="catalog-list">
         {results.map((item) => (
           <li key={item.id}>
-            <button className="catalog-row filter-group" onClick={() => open({ ...item, source: 'Catalog' })}>
+            <button
+              className="catalog-row filter-group"
+              onClick={() => {
+                const { rawPrice: _rawPrice, ...build } = item
+                open({ ...build, source: 'Catalog' })
+              }}
+            >
               <strong>{item.name}</strong>
               <span className="muted">
                 {[

@@ -88,11 +88,20 @@ describe('catalog browser', () => {
       'keyboards',
       1,
     )
-    expect(keyboards[0].price).toBe(120.49)
-    expect(keylab.items[0].price).toBe(120.49)
+    expect(keyboards[0]).toMatchObject({ price: 120, rawPrice: 120.49 })
+    expect(keylab.items[0]).toMatchObject({ price: 120, rawPrice: 120.49 })
     expect(browseCatalog([...keyboards, ...keylab.items], 'keyboard', '', { maxPrice: 120 })).toEqual([])
     expect(browseCatalog([...keyboards, ...keylab.items], 'keyboard', '', { maxPrice: 120.49 })).toHaveLength(2)
     expect(money(keyboards[0].price)).toBe('$120')
+  })
+
+  it('rounds old fractional prices when restoring profile builds', () => {
+    const build = { ...board, price: 120.51, source: 'Catalog' }
+    const stored = { votes: [{ build, reaction: 'like' }], saved: [build], deck: { active: build, seen: [] } }
+    const profile = readProfile({ getItem: () => JSON.stringify(stored) })
+    expect(profile.votes[0].build.price).toBe(121)
+    expect(profile.saved[0].price).toBe(121)
+    expect(profile.deck.active.price).toBe(121)
   })
 
   it('stores one updatable preference vote without changing the swipe deck', () => {
