@@ -304,6 +304,11 @@ main {
 .media-message > svg {
   color: #c39bbd;
 }
+.media .embed-external {
+  position: absolute;
+  inset: 0;
+  background: rgb(0 0 0 / 35%);
+}
 .media-play {
   position: absolute;
   left: 12px;

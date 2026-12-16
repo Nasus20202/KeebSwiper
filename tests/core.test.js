@@ -8,6 +8,8 @@ import { defaultFilters, matches } from '../src/domain'
 import { initSync } from '../src/engine/generated/keeb_engine.js'
 import { learn } from '../src/engine/model'
 import { swipeGesture } from '../src/gestures'
+import { fillBoardSpecs, lookupBoard, parseBoardPage } from '../src/keyboardDb'
+import { Media } from '../src/Media'
 import { ProfilePanel, Suggestions } from '../src/Panels'
 import { addVote, readProfile, undoVote, updateProfile, writeProfile } from '../src/persistence'
 import {
@@ -19,6 +21,12 @@ import {
   parseYouTubeShorts,
   sourceIncludesBuild,
 } from '../src/sources'
+import {
+  subscribeToYouTubeErrors,
+  youtubeEmbedUrl,
+  youtubePlayerEvent,
+  youtubePlayerOrigin,
+} from '../src/youtubePlayer'
 
 vi.mock('@tauri-apps/api/core', { spy: true })
 
@@ -41,6 +49,114 @@ const post = (id, data = {}) => ({
   title: 'Keyboard',
   permalink: '/r/CustomKeyboards/comments/' + id + '/',
   ...data,
+})
+
+it.each([true, false])('renders YouTube playback for isTauri=%s', (native) => {
+  const platform = vi.spyOn(tauri, 'isTauri').mockReturnValue(native)
+  try {
+    const build = {
+      ...builds[2],
+      url: 'https://www.youtube.com/shorts/abcdefghijk',
+      media: {
+        type: 'embed',
+        url: 'https://www.youtube-nocookie.com/embed/abcdefghijk?playsinline=1',
+        thumbnail: 'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg',
+      },
+    }
+    const html = renderToStaticMarkup(createElement(Media, { build, portrait: true, controls: true, autoSound: true }))
+    expect(html).toContain('<iframe')
+    expect(html).toContain('autoplay=1')
+    expect(html).toContain('Play clip')
+    expect(html).toContain('referrerPolicy="strict-origin-when-cross-origin"')
+    expect(html).not.toContain('Open on YouTube')
+  } finally {
+    platform.mockRestore()
+  }
+})
+
+it('sets the document origin and accepts errors only from the YouTube frame', () => {
+  const embed = youtubePlayerOrigin + '/embed/abcdefghijk'
+  const url = new URL(youtubeEmbedUrl(embed, 'https://tauri.localhost/path'))
+  expect(url.searchParams.get('origin')).toBe('https://tauri.localhost')
+  expect(url.searchParams.get('widget_referrer')).toBe('https://tauri.localhost')
+  expect(url.searchParams.get('enablejsapi')).toBe('1')
+  expect(new URL(youtubeEmbedUrl(embed, 'tauri://localhost')).searchParams.has('origin')).toBe(false)
+  const source = { postMessage: vi.fn() }
+  subscribeToYouTubeErrors(source)
+  expect(source.postMessage).toHaveBeenCalledWith(
+    JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onError'], id: 'keebswiper' }),
+    youtubePlayerOrigin,
+  )
+  const message = { source, origin: youtubePlayerOrigin, data: JSON.stringify({ event: 'onError', info: 153 }) }
+  expect(youtubePlayerEvent(message, source)).toBe('onError')
+  expect(youtubePlayerEvent(message, {})).toBeUndefined()
+  expect(youtubePlayerEvent({ ...message, origin: 'https://example.com' }, source)).toBeUndefined()
+})
+
+it('enriches only unknown specs from an exact KeyboarDB variant', () => {
+  const html = readFileSync(new URL('./fixtures/keyboardb-keychron-q1-he.html', import.meta.url), 'utf8')
+  const specs = parseBoardPage(html, 'keychron Q1-HE')
+  expect(specs).toMatchObject({
+    layout: '75%',
+    mount: 'Gasket',
+    caseMaterial: 'Aluminium',
+    plate: 'Aluminum',
+    switchType: 'TMR',
+  })
+  expect(parseBoardPage(html, 'Keychron Q1')).toBeNull()
+  const added = fillBoardSpecs({ ...builds[0], mount: 'Top', switches: 'Custom switches' }, specs)
+  expect(added).toEqual({ caseMaterial: 'Aluminium', plate: 'Aluminum' })
+})
+
+it('resolves a variant through KeyboarDB even when the listing slug differs from the name', async () => {
+  const base = 'https://keyboardb.com/keyboards'
+  const url = base + '/razer-huntsman-v3-pro-tkl-8khz'
+  const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
+  const invoke = vi
+    .spyOn(tauri, 'invoke')
+    .mockResolvedValueOnce(
+      `<h3><a href="/keyboards/razer-huntsman-v3-pro-tkl-8khz">Razer Huntsman V3 Pro Tenkeyless 8KHz</a></h3>
+     <h3><a href="/keyboards/razer-huntsman-v3-pro">Razer Huntsman V3 Pro</a></h3>`,
+    )
+    .mockResolvedValueOnce(
+      '<h1>Razer Huntsman V3 Pro Tenkeyless 8KHz</h1><tr><th scope="row">Switch type</th><td>Optical</td></tr>',
+    )
+  try {
+    const build = { ...builds[0], board: 'Razer Huntsman V3 Pro TKL 8KHz' }
+    await expect(lookupBoard(build)).resolves.toEqual({ url, added: { switchType: 'Optical' } })
+    expect(invoke.mock.calls).toEqual([
+      ['source_request', { url: base }],
+      ['source_request', { url }],
+    ])
+    await expect(lookupBoard({ ...build, board: 'Razer Huntsman V3 Pro TKL' })).resolves.toBeUndefined()
+    expect(invoke).toHaveBeenCalledTimes(2)
+  } finally {
+    native.mockRestore()
+    invoke.mockRestore()
+  }
+})
+
+it('uses fresh on-device board specs without consulting KeyboarDB', async () => {
+  const url = 'https://keyboardb.com/keyboards/keychron-q1-he'
+  const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
+  const invoke = vi.spyOn(tauri, 'invoke').mockRejectedValue(new Error('offline'))
+  const storage = {
+    getItem: vi
+      .fn()
+      .mockReturnValue(JSON.stringify({ 'keychron-q1-he': { url, checked: Date.now(), specs: { mount: 'Gasket' } } })),
+  }
+  vi.stubGlobal('localStorage', storage)
+  try {
+    await expect(lookupBoard({ ...builds[0], board: 'Keychron Q1 HE' })).resolves.toEqual({
+      url,
+      added: { mount: 'Gasket' },
+    })
+    expect(invoke).not.toHaveBeenCalled()
+  } finally {
+    vi.unstubAllGlobals()
+    native.mockRestore()
+    invoke.mockRestore()
+  }
 })
 
 it('offers removal for saved builds that are no longer suggestions', () => {
@@ -387,6 +503,62 @@ describe('configured sources', () => {
       expect(next.more).toBeUndefined()
     } finally {
       vi.unstubAllGlobals()
+    }
+  })
+
+  it.each(['', 'gasket'])(
+    'loads images, galleries and videos in native Reddit discovery for query "%s"',
+    async (query) => {
+      const fixture = readFileSync(new URL('./fixtures/reddit-media-listing.json', import.meta.url), 'utf8')
+      const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
+      const invoke = vi.spyOn(tauri, 'invoke').mockResolvedValue(fixture)
+      try {
+        const config = defaultSources()
+        config.Reddit.input = 'CustomKeyboards'
+        config['YouTube Shorts'].enabled = false
+        const feed = await fetchFeed(config, new AbortController().signal, query)
+        const [command, { url }] = invoke.mock.calls[0]
+        expect(command).toBe('source_request')
+        expect(new URL(url).pathname).toBe('/r/CustomKeyboards/' + (query ? 'search' : 'hot') + '.json')
+        expect(new URL(url).searchParams.get('q')).toBe(query || null)
+        expect(feed.builds.map(({ media }) => media)).toEqual([
+          { type: 'image', url: 'https://i.redd.it/example-image.jpg' },
+          {
+            type: 'gallery',
+            urls: [
+              'https://i.redd.it/gallery-first.jpg',
+              'https://preview.redd.it/gallery-second.jpg?width=640&format=pjpg',
+            ],
+          },
+          {
+            type: 'video',
+            url: 'https://v.redd.it/example/DASH_720.mp4',
+            hls: 'https://v.redd.it/example/HLSPlaylist.m3u8',
+          },
+        ])
+      } finally {
+        invoke.mockRestore()
+        native.mockRestore()
+      }
+    },
+  )
+
+  it('explains native Reddit OAuth failure even if the public listing is also blocked', async () => {
+    const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
+    const invoke = vi.spyOn(tauri, 'invoke').mockRejectedValue('HTTP 403')
+    try {
+      const config = defaultSources()
+      config.Reddit.input = 'CustomKeyboards'
+      config.redditClientId = 'fixture-client'
+      config['YouTube Shorts'].enabled = false
+      const feed = await fetchFeed(config, new AbortController().signal)
+      expect(invoke).toHaveBeenNthCalledWith(1, 'reddit_access_token', { clientId: 'fixture-client' })
+      expect(invoke).toHaveBeenNthCalledWith(2, 'source_request', expect.objectContaining({ bearer: undefined }))
+      expect(feed.notes.Reddit).toContain('Reddit OAuth unavailable (HTTP 403); trying public listings.')
+      expect(feed.notes.Reddit).toContain('Requests from this network were blocked.')
+    } finally {
+      invoke.mockRestore()
+      native.mockRestore()
     }
   })
 

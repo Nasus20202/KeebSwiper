@@ -57,16 +57,16 @@ fn canonical(value: &str) -> String {
     }
 }
 
+fn is_stated(value: &str) -> bool {
+    !value.is_empty()
+        && !matches!(
+            value.to_ascii_lowercase().as_str(),
+            "unknown" | "n/a" | "not listed" | "not specified" | "tbd" | "-" | "?"
+        )
+}
+
 fn stated(value: Option<&str>) -> Option<String> {
-    value
-        .filter(|value| {
-            !value.is_empty()
-                && !matches!(
-                    value.to_ascii_lowercase().as_str(),
-                    "unknown" | "n/a" | "not listed" | "not specified" | "?"
-                )
-        })
-        .map(str::to_owned)
+    value.filter(|value| is_stated(value)).map(str::to_owned)
 }
 
 fn sized_layout(text: &str) -> Option<&str> {
@@ -146,15 +146,98 @@ fn build_price(text: &str) -> Option<u32> {
         })
 }
 
+const SWITCH_NAMES: &[&str] = &[
+    "switch",
+    "switches",
+    "switch name",
+    "switches name",
+    "switch used",
+    "switches used",
+];
+
+fn labeled_fields(text: &str, title: bool) -> Vec<(String, &str)> {
+    static LABEL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)\b(keyboard(?: brand| model)?|board|kit|brand|model|",
+            r"layout|switch(?:es)?(?: name| used| type)?|keycaps?|keycap profile|keycap material|",
+            r"plate|case(?: material)?|mount(?:ing)?|stabilizers?|stabs|sound(?: profile)?|",
+            r"(?:build |board |keyboard )?(?:price|cost|total))[\t ]*[:=][\t ]*"
+        ))
+        .unwrap()
+    });
+    let mut labels = LABEL
+        .captures_iter(text)
+        .filter(|label| {
+            !title
+                || text[..label.get(0).unwrap().start()]
+                    .rsplit(['\n', '|', ';', ','])
+                    .next()
+                    .is_some_and(|prefix| {
+                        prefix.trim_matches([' ', '\t', '>', '*', '-']).is_empty()
+                    })
+        })
+        .peekable();
+    let mut fields = Vec::new();
+    while let Some(label) = labels.next() {
+        let start = label.get(0).unwrap().end();
+        let next = labels.peek().map(|next| next.get(0).unwrap().start());
+        let label = label[1].to_ascii_lowercase();
+        let clause = text[start..next.unwrap_or(text.len())]
+            .split(['\r', '\n'])
+            .next()
+            .unwrap_or_default()
+            .trim();
+        let list = label == "switch type" || SWITCH_NAMES.contains(&label.as_str());
+        let value = if list {
+            if next.is_some() {
+                clause.trim_end_matches(['|', ';', ',']).trim_end()
+            } else {
+                clause
+            }
+        } else {
+            clause
+                .split(['|', ';', ','])
+                .next()
+                .unwrap_or_default()
+                .trim()
+        };
+        if is_stated(value) && (list || value.chars().count() <= 100) {
+            fields.push((label, value));
+        }
+    }
+    fields
+}
+
+fn field_value<'a>(fields: &[(String, &'a str)], names: &[&str]) -> Option<&'a str> {
+    fields
+        .iter()
+        .find_map(|(label, value)| names.contains(&label.as_str()).then_some(*value))
+}
+
+fn labeled_board(fields: &[(String, &str)]) -> Option<String> {
+    stated(field_value(
+        fields,
+        &["keyboard", "keyboard model", "board", "kit"],
+    ))
+    .or_else(|| {
+        let brand = stated(field_value(fields, &["keyboard brand", "brand"]))?;
+        let model = stated(field_value(fields, &["model"]))?;
+        Some(format!("{brand} {model}"))
+    })
+}
+
 pub fn extract_specs(post: &PostText) -> Specs {
-    let text = format!(
-        "{}\n{}\n{}\n{}",
-        post.title, post.flair, post.selftext, post.description
-    );
-    let board = stated(capture!(
-        &text,
-        r"(?im)^[\t >*-]*(?:keyboard|board|kit)[\t ]*[:=][\t ]*([^\r\n;,]{1,100})"
-    ));
+    let strip_markup = |value: &str| value.replace("**", "").replace("__", "");
+    let title = strip_markup(&post.title);
+    let body = [&post.selftext, &post.description, &post.flair]
+        .map(|value| strip_markup(value))
+        .join("\n");
+    let text = format!("{title}\n{body}");
+    let fields = labeled_fields(&body, false);
+    let title_fields = labeled_fields(&title, true);
+    let field =
+        |names: &[&str]| field_value(&fields, names).or_else(|| field_value(&title_fields, names));
+    let board = labeled_board(&fields).or_else(|| labeled_board(&title_fields));
     let layout = sized_layout(&text)
         .or_else(|| {
             capture!(
@@ -173,11 +256,8 @@ pub fn extract_specs(post: &PostText) -> Specs {
             "full size" | "full-size" => "Full-size".into(),
             _ => canonical(&v.replace(' ', "")),
         });
-    let switches = stated(capture!(
-        &text,
-        r"(?im)^[\t >*-]*(?:switch(?:es)?|switch name)[\t ]*[:=][\t ]*([^\r\n;,]{1,100})"
-    ));
-    let typed = capture!(&text, r"(?im)^[\t >*-]*switch type[\t ]*[:=][\t ]*([^\r\n;,]{1,100})")
+    let switches = stated(field(SWITCH_NAMES));
+    let typed = field(&["switch type"])
         .or_else(|| capture!(&text, r"(?i)\b((?:(?:silent|linear|tactile|clicky|magnetic|electrocapacitive|electro[- ]capacitive|hall effect)\s+){1,3})switch(?:es)?\b"))
         .unwrap_or_default();
     let type_text =
@@ -210,10 +290,7 @@ pub fn extract_specs(post: &PostText) -> Specs {
     })
     .map(|(name, _)| name.to_owned())
     .collect();
-    let keycaps = stated(capture!(
-        &text,
-        r"(?im)^[\t >*-]*keycaps?[\t ]*[:=][\t ]*([^\r\n;,]{1,100})"
-    ));
+    let keycaps = stated(field(&["keycap", "keycaps"]));
     let keycap_profile = capture!(&text, r"(?i)\b(?:keycap profile\s*[:=]\s*|profile\s+)(Cherry|OEM|DSA|XDA|SA|MT3|KAT|MDA|KAM)\b")
         .or_else(|| capture!(&text, r"(?i)\b(Cherry|OEM|DSA|XDA|SA|MT3|KAT|MDA|KAM)\s+(?:profile|(?:(?:PBT|ABS)\s+)?keycaps?)\b"))
         .or_else(|| capture!(keycaps.as_deref().unwrap_or_default(), r"(?i)\b(Cherry|OEM|DSA|XDA|SA|MT3|KAT|MDA|KAM)\b"))
@@ -230,16 +307,16 @@ pub fn extract_specs(post: &PostText) -> Specs {
         )
     })
     .map(canonical);
-    let plate = stated(capture!(&text, r"(?im)^[\t >*-]*plate[\t ]*[:=][\t ]*([^\r\n;,]{1,100})"))
+    let plate = stated(field(&["plate"]))
         .or_else(|| capture!(&text, r"(?i)\b(alumini?um|aluminum|steel|stainless steel|brass|POM|FR4|polycarbonate|carbon fiber|PC)\s+plate\b").map(canonical));
     let case_material = capture!(&text, r"(?i)\bcase(?: material)?\s*[:=]\s*(aluminum|aluminium|polycarbonate|injection-molded plastic|ABS|wood)\b")
         .or_else(|| capture!(&text, r"(?i)\b(aluminum|aluminium|polycarbonate|injection-molded plastic|ABS|wood)\s+case\b"))
         .map(canonical)
-        .or_else(|| stated(capture!(&text, r"(?im)^[\t >*-]*case material[\t ]*[:=][\t ]*([^\r\n;,]{1,100})")));
+        .or_else(|| stated(field(&["case material"])));
     let mount = capture!(&text, r"(?i)\b(gasket|tray|top|bottom|sandwich|o-ring|integrated plate|leaf spring)[- ]mount(?:ed)?\b")
         .map(canonical)
-        .or_else(|| stated(capture!(&text, r"(?im)^[\t >*-]*(?:mount|mounting)[\t ]*[:=][\t ]*([^\r\n;,]{1,100})")).map(|v| canonical(&v)));
-    let stabilizers = stated(capture!(&text, r"(?im)^[\t >*-]*(?:stabilizers?|stabs)[\t ]*[:=][\t ]*([^\r\n;,]{1,100})"))
+        .or_else(|| stated(field(&["mount", "mounting"])).map(|v| canonical(&v)));
+    let stabilizers = stated(field(&["stabilizer", "stabilizers", "stabs"]))
         .or_else(|| capture!(&text, r"(?i)\b(PCB screw-in|screw-in|PCB clip-in|clip-in|plate-mounted|Costar)\s+(?:stabilizers?|stabs)\b").map(canonical));
     let sound = capture!(&text, r"(?i)\b(thocky|clacky|creamy|marbly|quiet)\b").map(canonical);
     let price = build_price(&text);
@@ -263,6 +340,128 @@ pub fn extract_specs(post: &PostText) -> Specs {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn preserves_switch_names_and_infers_types_across_the_list() {
+        let specs = extract_specs(&PostText {
+            selftext: "Switches: Oil King (Linear) | Boba U4T (Tactile) | Plate: FR4".into(),
+            ..Default::default()
+        });
+        assert_eq!(
+            specs.switches.as_deref(),
+            Some("Oil King (Linear) | Boba U4T (Tactile)")
+        );
+        assert_eq!(specs.switch_types, ["Linear", "Tactile"]);
+        assert_eq!(specs.plate.as_deref(), Some("FR4"));
+    }
+
+    #[test]
+    fn stops_scalar_specs_at_unlabeled_clauses() {
+        let specs = extract_specs(&PostText {
+            selftext: "Board: Keychron Q1 HE | Sound test".into(),
+            ..Default::default()
+        });
+        assert_eq!(specs.board.as_deref(), Some("Keychron Q1 HE"));
+    }
+
+    #[test]
+    fn finds_known_labels_after_a_comma() {
+        for title in [true, false] {
+            let mut post = PostText::default();
+            let input = if title {
+                &mut post.title
+            } else {
+                &mut post.selftext
+            };
+            *input = "Brand: Keychron, Model: Q1 HE".into();
+            assert_eq!(
+                extract_specs(&post).board.as_deref(),
+                Some("Keychron Q1 HE")
+            );
+        }
+    }
+
+    #[test]
+    fn falls_back_to_title_when_a_body_spec_is_a_placeholder() {
+        for placeholder in ["not listed", "n/a", "unknown", "tbd", "-"] {
+            let specs = extract_specs(&PostText {
+                title: "Switches: Gateron Oil Kings".into(),
+                selftext: format!("Switches: {placeholder}"),
+                ..Default::default()
+            });
+            assert_eq!(specs.switches.as_deref(), Some("Gateron Oil Kings"));
+        }
+    }
+
+    #[test]
+    fn keeps_inline_lists_until_the_next_spec_label() {
+        for separator in [" | ", "; "] {
+            let specs = extract_specs(&PostText {
+                selftext: format!("Switch type: Linear{separator}Silent{separator}Plate: FR4"),
+                ..Default::default()
+            });
+            assert_eq!(specs.switch_types, ["Linear", "Silent"]);
+            assert_eq!(specs.plate.as_deref(), Some("FR4"));
+        }
+        let specs = extract_specs(&PostText {
+            selftext: "Switch type: Linear | Silent".into(),
+            ..Default::default()
+        });
+        assert_eq!(specs.switch_types, ["Linear", "Silent"]);
+    }
+
+    #[test]
+    fn prefers_explicit_body_and_flair_over_title_labels() {
+        let mut post = PostText {
+            title: "My first custom keyboard: sound test".into(),
+            ..Default::default()
+        };
+        assert_eq!(extract_specs(&post).board, None);
+        post.selftext = "Board: Keychron Q1 HE".into();
+        assert_eq!(
+            extract_specs(&post).board.as_deref(),
+            Some("Keychron Q1 HE")
+        );
+        post.title = "Keyboard: Old Board".into();
+        post.selftext.clear();
+        post.flair = "Brand: Keychron | Model: Q1 HE".into();
+        assert_eq!(
+            extract_specs(&post).board.as_deref(),
+            Some("Keychron Q1 HE")
+        );
+        post.flair.clear();
+        assert_eq!(extract_specs(&post).board.as_deref(), Some("Old Board"));
+    }
+
+    #[test]
+    fn separates_inline_spec_fields() {
+        for separator in [" | ", "; ", " "] {
+            let specs = extract_specs(&PostText {
+                selftext: format!("**Keycaps:** GMK Dots{separator}**Plate:** FR4"),
+                ..Default::default()
+            });
+            assert_eq!(specs.keycaps.as_deref(), Some("GMK Dots"));
+            assert_eq!(specs.plate.as_deref(), Some("FR4"));
+        }
+    }
+
+    #[test]
+    fn extracts_labeled_models_and_switches_from_formatted_posts() {
+        let shorts = extract_specs(&PostText {
+            description: "**Keyboard brand:** Keychron | **Model:** Q1 HE\n- **Switches used:** Gateron Nebula".into(),
+            ..Default::default()
+        });
+        assert_eq!(shorts.board.as_deref(), Some("Keychron Q1 HE"));
+        assert_eq!(shorts.switches.as_deref(), Some("Gateron Nebula"));
+
+        let reddit = extract_specs(&PostText {
+            flair: "Keyboard: Keychron Q1 HE | Switch type: magnetic".into(),
+            selftext: "**Switches:** Gateron Nebula".into(),
+            ..Default::default()
+        });
+        assert_eq!(reddit.board.as_deref(), Some("Keychron Q1 HE"));
+        assert_eq!(reddit.switches.as_deref(), Some("Gateron Nebula"));
+        assert_eq!(reddit.switch_type.as_deref(), Some("Magnetic"));
+    }
     use super::*;
 
     #[test]

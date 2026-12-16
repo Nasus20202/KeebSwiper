@@ -1,0 +1,45 @@
+{
+  "data": {
+    "after": null,
+    "children": [
+      {
+        "data": {
+          "id": "sampleimage",
+          "permalink": "/r/CustomKeyboards/comments/sampleimage/",
+          "title": "My new 65% keyboard",
+          "url": "https://i.redd.it/example-image.jpg"
+        }
+      },
+      {
+        "data": {
+          "id": "samplegallery",
+          "permalink": "/r/CustomKeyboards/comments/samplegallery/",
+          "title": "TKL build gallery",
+          "gallery_data": { "items": [{ "media_id": "first" }, { "media_id": "second" }] },
+          "media_metadata": {
+            "first": { "s": { "u": "https://i.redd.it/gallery-first.jpg" } },
+            "second": { "s": { "u": "https://preview.redd.it/gallery-second.jpg?width=640&amp;format=pjpg" } }
+          }
+        }
+      },
+      {
+        "data": {
+          "id": "samplevideo",
+          "permalink": "/r/CustomKeyboards/comments/samplevideo/",
+          "title": "Crossposted sound test",
+          "crosspost_parent_list": [
+            {
+              "preview": { "images": [{ "source": { "url": "https://preview.redd.it/example-video.jpg" } }] },
+              "secure_media": {
+                "reddit_video": {
+                  "fallback_url": "https://v.redd.it/example/DASH_720.mp4",
+                  "hls_url": "https://v.redd.it/example/HLSPlaylist.m3u8"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
