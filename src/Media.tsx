@@ -1,3 +1,4 @@
+import { isTauri } from '@tauri-apps/api/core'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeftRight, Film, Keyboard, Pause, Play } from 'lucide-react'
 import type { Build } from './domain'
@@ -24,6 +25,7 @@ export function Media({
   const [photo, setPhoto] = useState(0)
   const [videoPlaying, setVideoPlaying] = useState(false)
   const media = build.media
+  const externalEmbed = media?.type === 'embed' && isTauri()
   const clip = media?.type === 'video' ? media : undefined
   const image = media?.type === 'image' ? media.url : media?.type === 'gallery' ? media.urls[photo] : undefined
 
@@ -113,7 +115,14 @@ export function Media({
           onLoadedMetadata={(event) => setAspect(event.currentTarget.videoWidth / event.currentTarget.videoHeight)}
         />
       ) : media?.type === 'embed' ? (
-        controls && (expanded || autoSound) ? (
+        externalEmbed && controls ? (
+          <>
+            {media.thumbnail && <img src={media.thumbnail} alt={build.name} />}
+            <div className="media-message embed-external">
+              <ExternalLink href={build.url}>Open on YouTube</ExternalLink>
+            </div>
+          </>
+        ) : controls && (expanded || autoSound) ? (
           <iframe
             key={String(expanded)}
             style={{ pointerEvents: portrait && !expanded ? 'none' : undefined }}
@@ -142,7 +151,7 @@ export function Media({
           <span>{failed ? 'Media unavailable' : clip ? 'Video post' : 'No preview in this post'}</span>
         </div>
       )}
-      {controls && portrait && autoSound && !expanded && media?.type === 'embed' && (
+      {controls && portrait && autoSound && !expanded && media?.type === 'embed' && !externalEmbed && (
         <button className="button media-play" onClick={() => setExpanded(true)}>
           <Play size={15} /> Play clip
         </button>

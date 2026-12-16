@@ -80,6 +80,8 @@ The engine trains an online logistic regression model on each build's known feat
 
 No catalog photos, clips, or typing recordings are bundled. The app parses details from post text; a field stays **Unknown** when it isn't stated. Reddit galleries can contain multiple photos, and Reddit video uses HLS audio when available. Browsers and providers can block autoplay with sound; use the player or open the original post if necessary.
 
+In the native app, choose **Open on YouTube** on a clip to play it outside the app. The embedded player requires a referrer that native webviews do not reliably provide. The web build still embeds clips when YouTube allows playback.
+
 **Optional YouTube key:** In [Google Cloud Console](https://console.cloud.google.com/), select a project, enable **YouTube Data API v3**, and create an API key under **APIs & Services → Credentials**. Restrict the key to the YouTube Data API v3; for web use, restrict allowed websites to the origin running the app where possible. Enter the key in **Profile → Sources**. The app stores it locally and sends it to Google only for API requests; it is never committed or bundled. Local storage is not a secure vault, so use a dedicated, restricted key rather than a shared or privileged credential. Automatic searching and pagination use API quota.
 
 ## Verification and specifications

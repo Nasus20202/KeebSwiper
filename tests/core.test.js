@@ -8,6 +8,7 @@ import { defaultFilters, matches } from '../src/domain'
 import { initSync } from '../src/engine/generated/keeb_engine.js'
 import { learn } from '../src/engine/model'
 import { swipeGesture } from '../src/gestures'
+import { Media } from '../src/Media'
 import { ProfilePanel, Suggestions } from '../src/Panels'
 import { addVote, readProfile, undoVote, updateProfile, writeProfile } from '../src/persistence'
 import {
@@ -41,6 +42,35 @@ const post = (id, data = {}) => ({
   title: 'Keyboard',
   permalink: '/r/CustomKeyboards/comments/' + id + '/',
   ...data,
+})
+
+it.each([true, false])('renders YouTube playback for isTauri=%s', (native) => {
+  const platform = vi.spyOn(tauri, 'isTauri').mockReturnValue(native)
+  try {
+    const build = {
+      ...builds[2],
+      url: 'https://www.youtube.com/shorts/abcdefghijk',
+      media: {
+        type: 'embed',
+        url: 'https://www.youtube-nocookie.com/embed/abcdefghijk?playsinline=1',
+        thumbnail: 'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg',
+      },
+    }
+    const html = renderToStaticMarkup(createElement(Media, { build, portrait: true, controls: true, autoSound: true }))
+    if (native) {
+      expect(html).toContain('src="' + build.media.thumbnail + '"')
+      expect(html).toContain('href="' + build.url + '"')
+      expect(html).toContain('Open on YouTube')
+      expect(html).not.toContain('<iframe')
+      expect(html).not.toContain('Play clip')
+    } else {
+      expect(html).toContain('<iframe')
+      expect(html).toContain('autoplay=1')
+      expect(html).toContain('Play clip')
+    }
+  } finally {
+    platform.mockRestore()
+  }
 })
 
 it('offers removal for saved builds that are no longer suggestions', () => {
