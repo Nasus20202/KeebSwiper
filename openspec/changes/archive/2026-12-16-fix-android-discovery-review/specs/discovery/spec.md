@@ -17,4 +17,4 @@ The discovery deck SHALL prefer titles matching one or more catalog keyboard mod
 #### Scenario: Restore after feed changes
 
 - **WHEN** a persisted active or undone card is missing from the latest feed
-- **THEN** the app restores it if the source settings and filters still allow it and it has no remaining vote.
+- **THEN** the app restores it if it is keyboard-related, the source settings and filters still allow it, and it has no remaining vote.

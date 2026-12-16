@@ -31,3 +31,7 @@ export function relevantBuilds(builds: Build[], relevance: ReturnType<typeof dis
   const preferred = [...tiers[3], ...tiers[2]]
   return preferred.concat(tiers[1].slice(0, Math.max(0, 6 - preferred.length)))
 }
+
+export function relevantCard(build: Build, relevance: ReturnType<typeof discoveryRelevance>) {
+  return relevance(build) > 0 ? build : undefined
+}

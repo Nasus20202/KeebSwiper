@@ -22,7 +22,7 @@ import {
   updateProfile,
   type ProfileChange,
 } from './persistence'
-import { discoveryRelevance, relevantBuilds } from './relevance'
+import { discoveryRelevance, relevantBuilds, relevantCard } from './relevance'
 import {
   fetchFeed,
   learnedQuery,
@@ -253,7 +253,8 @@ function App() {
     eligible.filter((build) => !history.has(build.id)),
     relevance,
   )
-  const resolveCard = (build: Build) => liveBuilds.find((item) => item.id === build.id) ?? enrich(build)
+  const resolveCard = (build: Build) =>
+    relevantCard(liveBuilds.find((item) => item.id === build.id) ?? enrich(build), relevance)
   const savedCard = restoreDeckCard(profile, resolveCard)
   const current =
     deck.find((build) => build.id === currentId) ??
@@ -380,7 +381,7 @@ function App() {
     if (!previous) return
     const result = changeProfile((state) => undoVote(state, previous.build, resolveCard))
     if (result.votes.some((vote) => vote.build.id === previous.build.id)) {
-      announce('Allow this card in Filters and Sources before undoing')
+      announce('This card is no longer eligible for the swipe deck')
       return
     }
     setProgress((count) => Math.max(0, count - 1))

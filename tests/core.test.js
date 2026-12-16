@@ -14,7 +14,7 @@ import { fillBoardSpecs, lookupBoard, parseBoardPage } from '../src/keyboardDb'
 import { Media } from '../src/Media'
 import { ProfilePanel, Suggestions } from '../src/Panels'
 import { addVote, readProfile, restoreDeckCard, undoVote, updateProfile, writeProfile } from '../src/persistence'
-import { discoveryRelevance, relevantBuilds } from '../src/relevance'
+import { discoveryRelevance, relevantBuilds, relevantCard } from '../src/relevance'
 import {
   defaultSources,
   fetchFeed,
@@ -487,6 +487,21 @@ describe('the deck', () => {
     undone.filters.max = 150
     undone.sources.Reddit.enabled = false
     expect(restoreDeckCard(undone, resolve)).toBeUndefined()
+  })
+
+  it('does not restore or undo off-topic cards missing from the latest feed', () => {
+    const profile = readProfile({ getItem: () => null })
+    const relevant = { ...builds[0], name: 'Custom keyboard build' }
+    const offTopic = { ...relevant, name: 'My gaming desk tour' }
+    const resolve = (card) => relevantCard(card, discoveryRelevance([]))
+    profile.deck.active = relevant
+    expect(restoreDeckCard(profile, resolve)).toEqual(relevant)
+    profile.deck.active = offTopic
+    expect(restoreDeckCard(profile, resolve)).toBeUndefined()
+    profile.votes = [{ build: offTopic, reaction: 'like' }]
+    expect(undoVote(profile, offTopic, resolve)).toBe(profile)
+    profile.votes = [{ build: relevant, reaction: 'like' }]
+    expect(restoreDeckCard(undoVote(profile, relevant, resolve), resolve)).toEqual(relevant)
   })
 
   it('keeps the vote when a newly known layout would hide the restored card', () => {
