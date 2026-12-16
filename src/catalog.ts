@@ -242,22 +242,23 @@ export function catalogEnricher(items: CatalogItem[]) {
   const boards = indexItems(items, 'keyboard')
   const switches = indexItems(items, 'switch')
   return (build: Build): Build => {
-    const text = ' ' + normalize([build.name, build.blurb, build.flair].filter(Boolean).join('\n')) + ' '
-    const fromText = (index: Map<string, Set<CatalogItem>>) => {
-      const names = [...index.keys()].filter((name) => text.includes(' ' + name + ' '))
+    const fromText = (text: string, index: Map<string, Set<CatalogItem>>) => {
+      const padded = ' ' + normalize(text) + ' '
+      const names = [...index.keys()].filter((name) => padded.includes(' ' + name + ' '))
       const longest = names.filter(
         (name) => !names.some((other) => name !== other && (' ' + other + ' ').includes(' ' + name + ' ')),
       )
       return longest.length === 1 ? unambiguous(index.get(longest[0])) : []
     }
-    const board = build.board ? unambiguous(boards.get(normalize(build.board))) : fromText(boards)
+    const title = build.name.split(/\b(?:upgraded from|switched from|coming from|replacing)\b/i)[0]
+    const board = build.board ? unambiguous(boards.get(normalize(build.board))) : fromText(title, boards)
     const names = build.switches?.split(/[|;,]/) ?? []
     const part =
       names.length === 1
         ? unambiguous(switches.get(normalize(names[0].replace(/\s+\((?:linear|tactile|clicky|silent)\)$/i, ''))))
         : names.length
           ? []
-          : fromText(switches)
+          : fromText([build.name, build.blurb, build.flair].filter(Boolean).join('\n'), switches)
     if (!board.length && !part.length) return build
     const enriched = { ...build }
     const links = new Map((build.databaseLinks ?? []).map((link) => [link.url, link]))
