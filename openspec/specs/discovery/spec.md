@@ -14,11 +14,11 @@ KeebSwiper SHALL offer a mobile-width deck with full-width media, a pan control 
 - **THEN** the app shows build specifications including layout, case, plate, switches, keycaps, stabilizers, and sound where known.
 
 ### Requirement: Configurable content and fallback
-The deck SHALL support a configurable catalog, Reddit communities, YouTube Shorts, Instagram Reels, and TikTok. Provider restrictions SHALL NOT prevent browsing available sources.
+The deck SHALL use runtime discovery from enabled Reddit communities and YouTube sources, with no bundled catalog. The app SHALL support both manual search and searches derived from learned preferences, and load additional pages when the provider supplies a cursor.
 
 #### Scenario: Provider failure
 - **WHEN** an enabled listing cannot be fetched
-- **THEN** the app reports the failure in Filters, keeps other sources usable, and does not fabricate post details.
+- **THEN** the app reports the failure in Profile → Sources, keeps other sources usable, and does not fabricate post details.
 
 ### Requirement: Filtering and media
 The app SHALL support excluding traits, limiting the maximum price, and restricting discovery to cards with playable media.

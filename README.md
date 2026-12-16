@@ -47,10 +47,10 @@ npm run tauri -- ios build
 ## Using KeebSwiper
 
 - **Swipe:** left to pass, right to like, up to super like. Scroll down or use the details button to see the build specs. Buttons and arrow keys are alternative controls. A slider on wide photos and videos lets you pan without casting a vote.
-- **Filters:** exclude layouts, switch types, sound profiles and case materials, set a budget, or filter to cards with playable media. Select **Apply filters** to update the deck and refresh enabled sources.
+- **Filters:** exclude layouts, switch types, sound profiles and case materials, set a budget, or filter to cards with playable media. Select **Apply filters** to update the deck.
 - **My likes:** open any keyboard you liked or super liked, including after a restart.
-- **Suggestions:** see complete sample configurations ranked by personal fit, with approximate USD prices and explanations. Save favorites and inspect each build before buying; prices and component choices are indicative, not live quotes.
-- **Profile:** see learned traits, manage autoplay, or clear swipes and saved builds.
+- **Suggestions:** search for a keyboard or browse live posts ranked by personal fit. The app also searches enabled sources using your strongest learned traits and mixes those results into the swipe deck. Save posts and check the original source before buying.
+- **Profile:** see learned traits, configure sources, manage autoplay, or clear swipes and saved builds.
 
 The engine trains an online logistic regression model on each build's known features. Passes count as negative feedback, and super likes carry more weight than likes. Posts without technical specs are still browsable, but absent traits do not train the model. Your history, filters and optional source configuration are stored on-device. Browser and Tauri profiles are separate.
 
@@ -58,15 +58,12 @@ The engine trains an online logistic regression model on each build's known feat
 
 | Source | Configuration | Limits |
 | --- | --- | --- |
-| Curated catalog | Enabled by default; no internet required after loading the app | A starter catalog of example configurations and real boards, not an exhaustive product database. Images marked as illustrations are not product photos. |
-| Reddit | Comma-separated subreddit names | Public listings may be blocked or rate-limited by Reddit. Tauri requests Reddit directly from Rust, while the browser depends on Reddit's CORS policy. |
-| YouTube Shorts | Public Shorts links or a search phrase and optional restricted YouTube Data API key | The API's short-duration search includes short regular videos; manually added `/shorts/` links are actual Shorts. An entered key is stored locally and sent to Google. Use a restricted key, not a shared secret. |
-| Instagram Reels | Public Reel links | No automated search; private or embedding-disabled posts must be opened on the provider. |
-| TikTok | Full public `/@handle/video/id` links | Metadata is requested through TikTok oEmbed when available. No automated search. |
+| Reddit | Comma-separated subreddits; optional approved Reddit installed-app client ID in Tauri | Public JSON can be blocked (including on some datacenter networks or by browser CORS). The optional native OAuth path requests a read token. It requires an approved Reddit app and has not been verified with real credentials. |
+| YouTube Shorts | Search phrase, optional channel IDs or @handles, and optional YouTube Data API key | Tauri searches the public Shorts pages without a key and uses channel RSS for descriptions when available. The public page format can change. In the web build, YouTube discovery requires an API key; the API's short-duration filter can also return short regular videos. |
 
-Some browsers and embedded players will only play sound after a tap. Card previews attempt autoplay by default, and social players have their own controls. Synthesized previews illustrate approximate sound profiles; they aren't recordings of the configured board. The Keychron V1 Ultra has a recorded typing sample by [C40115](https://commons.wikimedia.org/wiki/File:Typing_on_Keychron_V1_Ultra_(Red_Linear_Switch).wav), excerpted and converted to mono MP3 under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+No catalog photos, clips, or typing recordings are bundled. The app parses details from post text; a field stays **Unknown** when it isn't stated. Reddit galleries can contain multiple photos, and Reddit video uses HLS audio when available. Browsers and providers can block autoplay with sound; use the player or open the original post if necessary.
 
-The Keychron K8 photo is by [Triple-green](https://commons.wikimedia.org/wiki/File:Keychron_K8_Non-Backlight_Wireless_Mechanical_Keyboard.jpg), resized and converted to WebP under [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/).
+**Optional YouTube key:** In [Google Cloud Console](https://console.cloud.google.com/), select a project, enable **YouTube Data API v3**, and create an API key under **APIs & Services → Credentials**. Restrict the key to the YouTube Data API v3; for web use, restrict allowed websites to the origin running the app where possible. Enter the key in **Profile → Sources**. The app stores it locally and sends it to Google only for API requests; it is never committed or bundled. Local storage is not a secure vault, so use a dedicated, restricted key rather than a shared or privileged credential. Automatic searching and pagination use API quota.
 
 ## Verification and specifications
 
@@ -75,7 +72,8 @@ cargo fmt --all --check
 cargo test --locked -p keeb-engine
 npm test
 npm run build
+npm run icons
 cargo check --locked -p keebswiper
 ```
 
-See [Discovery](openspec/specs/discovery/spec.md) and [Taste profile](openspec/specs/taste-profile/spec.md) for the OpenSpec requirements.
+The Android project files are versioned; launcher icons are generated from `design/icon.svg` before Tauri CLI commands and in CI. See [Discovery](openspec/specs/discovery/spec.md) and [Taste profile](openspec/specs/taste-profile/spec.md) for the OpenSpec requirements.

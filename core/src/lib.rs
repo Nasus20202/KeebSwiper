@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod specs;
+pub use specs::{PostText, extract_specs};
+
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Keyboard {
@@ -10,6 +13,7 @@ pub struct Keyboard {
     pub mount: Option<String>,
     pub plate: Option<String>,
     pub switch_type: Option<String>,
+    pub switch_types: Vec<String>,
     pub switches: Option<String>,
     pub keycap_profile: Option<String>,
     pub keycap_material: Option<String>,
@@ -38,6 +42,11 @@ impl Keyboard {
             (!value.is_empty()).then(|| format!("{category} · {value}"))
         })
         .collect();
+        for kind in &self.switch_types {
+            if Some(kind) != self.switch_type.as_ref() {
+                features.push(format!("Switch type · {kind}"));
+            }
+        }
         if let Some(price) = self.price {
             let band = match price {
                 0..=99 => "Under $100",
@@ -160,6 +169,12 @@ pub fn recommend(votes: &[Vote], catalog: &[Keyboard]) -> Profile {
 mod web {
     use super::*;
     use wasm_bindgen::prelude::*;
+
+    #[wasm_bindgen(js_name = extractSpecs)]
+    pub fn extract_specs_js(post: JsValue) -> Result<JsValue, JsValue> {
+        let post: PostText = serde_wasm_bindgen::from_value(post)?;
+        Ok(serde_wasm_bindgen::to_value(&extract_specs(&post))?)
+    }
 
     #[wasm_bindgen(js_name = recommend)]
     pub fn recommend_js(votes: JsValue, catalog: JsValue) -> Result<JsValue, JsValue> {

@@ -1,0 +1,249 @@
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use std::sync::LazyLock;
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct PostText {
+    pub title: String,
+    pub flair: String,
+    pub selftext: String,
+    pub description: String,
+}
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Specs {
+    board: Option<String>,
+    layout: Option<String>,
+    switches: Option<String>,
+    switch_type: Option<String>,
+    switch_types: Vec<String>,
+    keycaps: Option<String>,
+    keycap_profile: Option<String>,
+    keycap_material: Option<String>,
+    plate: Option<String>,
+    case_material: Option<String>,
+    mount: Option<String>,
+    stabilizers: Option<String>,
+    sound: Option<String>,
+    price: Option<u32>,
+}
+
+macro_rules! capture {
+    ($text:expr, $pattern:literal) => {{
+        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new($pattern).unwrap());
+        RE.captures($text)
+            .and_then(|m| m.get(1))
+            .map(|m| m.as_str().trim())
+    }};
+}
+
+fn title_case(value: &str) -> String {
+    let mut chars = value.chars();
+    match chars.next() {
+        Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str().to_lowercase()),
+        None => String::new(),
+    }
+}
+
+fn canonical(value: &str) -> String {
+    match value.to_ascii_lowercase().as_str() {
+        "aluminium" => "Aluminum".into(),
+        "abs" | "pbt" | "pom" | "oem" | "dsa" | "xda" | "mt3" | "sa" | "tkl" | "fr4" => {
+            value.to_ascii_uppercase()
+        }
+        _ => title_case(value),
+    }
+}
+
+fn stated(value: Option<&str>) -> Option<String> {
+    value
+        .filter(|value| {
+            !value.is_empty()
+                && !matches!(
+                    value.to_ascii_lowercase().as_str(),
+                    "unknown" | "n/a" | "not listed" | "not specified" | "?"
+                )
+        })
+        .map(str::to_owned)
+}
+
+fn sized_layout(text: &str) -> Option<&str> {
+    static SIZE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:(?:40|60|65|75|96)\s*%|TKL\b|tenkeyless\b)").unwrap()
+    });
+    static NEGATED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\b(?:not(?:\s+(?:a|an|the))?|no)\s*$").unwrap());
+    SIZE.find_iter(text)
+        .find(|m| {
+            let tail = &text[m.end()..];
+            !NEGATED.is_match(&text[..m.start()])
+                && !tail.starts_with(|c: char| c.is_alphanumeric())
+                && !tail.trim_start().to_ascii_lowercase().starts_with(" off")
+                && !tail.trim_start().to_ascii_lowercase().starts_with("off ")
+        })
+        .map(|m| m.as_str())
+}
+
+pub fn extract_specs(post: &PostText) -> Specs {
+    let text = format!(
+        "{}\n{}\n{}\n{}",
+        post.title, post.flair, post.selftext, post.description
+    );
+    let board = stated(capture!(
+        &text,
+        r"(?im)^[\s>*-]*(?:keyboard|board|kit)\s*[:=]\s*([^\n;,]{1,100})"
+    ));
+    let layout = sized_layout(&text)
+        .or_else(|| {
+            capture!(
+                &text,
+                r"(?im)(?:\blayout\s*[:=]\s*|^)((?:alice|split|full[- ]size))\s*$"
+            )
+        })
+        .or_else(|| {
+            capture!(
+                &text,
+                r"(?i)\b(alice|split|full[- ]size)\s+(?:layout|keyboard|board)\b"
+            )
+        })
+        .map(|v| match v.to_ascii_lowercase().as_str() {
+            "tkl" | "tenkeyless" => "TKL".into(),
+            "full size" | "full-size" => "Full-size".into(),
+            _ => canonical(&v.replace(' ', "")),
+        });
+    let switches = stated(capture!(
+        &text,
+        r"(?im)^[\s>*-]*(?:switch(?:es)?|switch name)\s*[:=]\s*([^\n;,]{1,100})"
+    ));
+    let typed = capture!(&text, r"(?im)^[\s>*-]*switch type\s*[:=]\s*([^\n;,]{1,100})")
+        .or_else(|| capture!(&text, r"(?i)\b((?:(?:silent|linear|tactile|clicky|magnetic|electrocapacitive|electro[- ]capacitive|hall effect)\s+){1,3})switch(?:es)?\b"))
+        .unwrap_or_default();
+    let type_text =
+        format!("{typed} {}", switches.as_deref().unwrap_or_default()).to_ascii_lowercase();
+    let switch_types: Vec<_> = [
+        ("Linear", &["linear"][..]),
+        ("Tactile", &["tactile"]),
+        ("Clicky", &["clicky"]),
+        ("Silent", &["silent"]),
+        ("Magnetic", &["magnetic", "hall effect"]),
+        (
+            "Electrocapacitive",
+            &[
+                "electrocapacitive",
+                "electro-capacitive",
+                "electro capacitive",
+            ],
+        ),
+    ]
+    .into_iter()
+    .filter(|(_, names)| {
+        names.iter().any(|name| {
+            type_text.match_indices(name).any(|(start, matched)| {
+                let end = start + matched.len();
+                (start == 0 || !type_text.as_bytes()[start - 1].is_ascii_alphanumeric())
+                    && (end == type_text.len()
+                        || !type_text.as_bytes()[end].is_ascii_alphanumeric())
+            })
+        })
+    })
+    .map(|(name, _)| name.to_owned())
+    .collect();
+    let keycaps = stated(capture!(
+        &text,
+        r"(?im)^[\s>*-]*keycaps?\s*[:=]\s*([^\n;,]{1,100})"
+    ));
+    let keycap_profile = capture!(&text, r"(?i)\b(?:keycap profile\s*[:=]\s*|profile\s+)(Cherry|OEM|DSA|XDA|SA|MT3|KAT|MDA|KAM)\b")
+        .or_else(|| capture!(&text, r"(?i)\b(Cherry|OEM|DSA|XDA|SA|MT3|KAT|MDA|KAM)\s+(?:profile|(?:(?:PBT|ABS)\s+)?keycaps?)\b"))
+        .or_else(|| capture!(keycaps.as_deref().unwrap_or_default(), r"(?i)\b(Cherry|OEM|DSA|XDA|SA|MT3|KAT|MDA|KAM)\b"))
+        .map(|v| if v.eq_ignore_ascii_case("Cherry") { "Cherry".into() } else { v.to_ascii_uppercase() });
+    let keycap_material = capture!(
+        &text,
+        r"(?i)\b(?:keycap material\s*[:=]\s*)?(PBT|ABS|POM)\s+keycaps?\b"
+    )
+    .or_else(|| capture!(&text, r"(?i)\bkeycap material\s*[:=]\s*(PBT|ABS|POM)\b"))
+    .or_else(|| {
+        capture!(
+            keycaps.as_deref().unwrap_or_default(),
+            r"(?i)\b(PBT|ABS|POM)\b"
+        )
+    })
+    .map(canonical);
+    let plate = stated(capture!(&text, r"(?im)^[\s>*-]*plate\s*[:=]\s*([^\n;,]{1,100})"))
+        .or_else(|| capture!(&text, r"(?i)\b(alumini?um|aluminum|steel|stainless steel|brass|POM|FR4|polycarbonate|carbon fiber|PC)\s+plate\b").map(canonical));
+    let case_material = capture!(&text, r"(?i)\bcase(?: material)?\s*[:=]\s*(aluminum|aluminium|polycarbonate|injection-molded plastic|ABS|wood)\b")
+        .or_else(|| capture!(&text, r"(?i)\b(aluminum|aluminium|polycarbonate|injection-molded plastic|ABS|wood)\s+case\b"))
+        .map(canonical)
+        .or_else(|| stated(capture!(&text, r"(?im)^[\s>*-]*case material\s*[:=]\s*([^\n;,]{1,100})")));
+    let mount = capture!(&text, r"(?i)\b(gasket|tray|top|bottom|sandwich|o-ring|integrated plate|leaf spring)[- ]mount(?:ed)?\b")
+        .map(canonical)
+        .or_else(|| stated(capture!(&text, r"(?im)^[\s>*-]*(?:mount|mounting)\s*[:=]\s*([^\n;,]{1,100})")).map(|v| canonical(&v)));
+    let stabilizers = stated(capture!(&text, r"(?im)^[\s>*-]*(?:stabilizers?|stabs)\s*[:=]\s*([^\n;,]{1,100})"))
+        .or_else(|| capture!(&text, r"(?i)\b(PCB screw-in|screw-in|PCB clip-in|clip-in|plate-mounted|Costar)\s+(?:stabilizers?|stabs)\b").map(canonical));
+    let sound = capture!(&text, r"(?i)\b(thocky|clacky|creamy|marbly|quiet)\b").map(canonical);
+    let price = capture!(&text, r"(?im)(?:^|[^\w$])(?:US)?\$\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{2})?(?:$|[^\w.,])")
+        .or_else(|| capture!(&text, r"(?im)\bprice\s*[:=]\s*(\d+)(?:\.\d{2})?\s*USD\b"))
+        .and_then(|v| v.replace(',', "").parse().ok());
+    Specs {
+        board,
+        layout,
+        switches,
+        switch_type: switch_types.first().cloned(),
+        switch_types,
+        keycaps,
+        keycap_profile,
+        keycap_material,
+        plate,
+        case_material,
+        mount,
+        stabilizers,
+        sound,
+        price,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_explicit_details_from_post_fields() {
+        let post =
+            serde_json::from_str(include_str!("../tests/fixtures/reddit-post.json")).unwrap();
+        let specs = extract_specs(&post);
+        assert_eq!(specs.board.as_deref(), Some("Fixture 75"));
+        assert_eq!(specs.layout.as_deref(), Some("75%"));
+        assert_eq!(specs.switches.as_deref(), Some("Fixture Silent Linear"));
+        assert_eq!(specs.switch_types, ["Linear", "Silent"]);
+        assert_eq!(specs.keycap_profile.as_deref(), Some("Cherry"));
+        assert_eq!(specs.keycap_material.as_deref(), Some("PBT"));
+        assert_eq!(specs.plate.as_deref(), Some("FR4"));
+        assert_eq!(specs.case_material.as_deref(), Some("Aluminum"));
+        assert_eq!(specs.mount.as_deref(), Some("Gasket"));
+        assert_eq!(specs.stabilizers.as_deref(), Some("PCB clip-in"));
+        assert_eq!(specs.sound.as_deref(), Some("Thocky"));
+        assert_eq!(specs.price, Some(125));
+    }
+
+    #[test]
+    fn recognizes_electrocapacitive_without_assuming_other_traits() {
+        let post =
+            serde_json::from_str(include_str!("../tests/fixtures/youtube-post.json")).unwrap();
+        let specs = extract_specs(&post);
+        assert_eq!(specs.switch_types, ["Electrocapacitive"]);
+        assert!(specs.price.is_none());
+        assert!(specs.plate.is_none());
+        assert!(specs.layout.is_none());
+        assert!(specs.stabilizers.is_none());
+    }
+
+    #[test]
+    fn skips_layouts_the_post_explicitly_rules_out() {
+        let specs = extract_specs(&PostText {
+            title: "Not a 65% keyboard; my Zoom TKL with silent switches".into(),
+            ..PostText::default()
+        });
+        assert_eq!(specs.layout.as_deref(), Some("TKL"));
+    }
+}

@@ -1,202 +1,295 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import { SOURCES, type Build, type SocialSource } from './domain'
+import { SOURCES, type Affinity, type Build, type Media, type SocialSource } from './domain'
+import { extractSpecs } from './engine/model'
 
 interface SourceConfig { enabled: boolean; input: string }
-export type SourcesConfig = Record<SocialSource, SourceConfig> & { youtubeKey: string; youtubeLinks: string }
+export type SourcesConfig = Record<SocialSource, SourceConfig> & {
+  youtubeKey: string
+  youtubeChannels: string
+  redditClientId: string
+}
 export const defaultSources = (): SourcesConfig => ({
   Reddit: { enabled: true, input: 'MechanicalKeyboards, CustomKeyboards, BudgetKeebs' },
-  'YouTube Shorts': { enabled: false, input: 'custom mechanical keyboard sound test #shorts' },
-  'Instagram Reels': { enabled: false, input: '' },
-  TikTok: { enabled: false, input: '' },
+  'YouTube Shorts': { enabled: true, input: 'custom mechanical keyboard sound test' },
   youtubeKey: '',
-  youtubeLinks: '',
+  youtubeChannels: '',
+  redditClientId: '',
 })
 
-export type Feed = { builds: Build[]; notes: Partial<Record<SocialSource, string>> }
-export const splitEntries = (raw: string) => [...new Set(raw.split(/[,\s]+/).filter(Boolean))]
+export type Feed = { builds: Build[]; notes: Partial<Record<SocialSource, string>>; more?: () => Promise<Feed> }
+const splitEntries = (raw: string) => [...new Set(raw.split(/[,\s]+/).filter(Boolean))]
 const youtubeId = /^[\w-]{11}$/
 
-function parseUrl(raw: string) {
+function providerUrl(raw: string | undefined, hosts: string[]) {
+  if (typeof raw !== 'string') return
   try {
-    const url = new URL(raw)
-    return url.protocol === 'https:' && !url.username && !url.password && !url.port ? url : undefined
+    const url = new URL(raw.replaceAll('&amp;', '&'))
+    if (url.protocol === 'https:' && !url.username && !url.password && !url.port && hosts.includes(url.hostname)) return url.href
   } catch {
     return undefined
   }
 }
 
-export function clipFromLink(source: Exclude<SocialSource, 'Reddit'>, raw: string): Build | undefined {
-  const url = parseUrl(raw)
-  if (!url) return
-  const host = url.hostname.replace(/^www\./, '')
-  let pathname: string
-  let id: string | undefined
-  if (source === 'YouTube Shorts' && (host === 'youtube.com' || host === 'm.youtube.com')) {
-    id = url.pathname.match(/^\/shorts\/([\w-]+)\/?$/)?.[1]
-    if (!id || !youtubeId.test(id)) return
-    return youtubeClip(id)
-  } else if (source === 'Instagram Reels' && host === 'instagram.com') {
-    id = url.pathname.match(/^\/reels?\/([\w-]+)\/?$/)?.[1]
-    pathname = `/reel/${id}/`
-  } else if (source === 'TikTok' && host === 'tiktok.com') {
-    const match = url.pathname.match(/^\/@([\w.]+)\/video\/(\d+)\/?$/)
-    id = match?.[2]
-    pathname = `/@${match?.[1]}/video/${id}`
-  } else return
-  if (!id) return
-  const embed = source === 'TikTok'
-    ? `https://www.tiktok.com/player/v1/${id}?autoplay=1`
-    : `https://www.instagram.com${pathname}embed/`
-  return {
-    id: `${source}:${id}`, name: source === 'TikTok' ? 'Keyboard TikTok' : 'Keyboard Reel',
-    credit: source, source, url: `https://www.${host}${pathname}`,
-    media: { type: 'embed', url: embed },
-  }
-}
-
-function youtubeClip(id: string, info?: { title: string; channelTitle: string }): Build {
-  return {
-    id: `YouTube Shorts:${id}`, source: 'YouTube Shorts', credit: info?.channelTitle || 'YouTube Shorts',
-    name: info?.title || 'Keyboard Short', url: `https://www.youtube.com/shorts/${id}`,
-    media: { type: 'embed', url: `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&playsinline=1` },
-  }
-}
-
-export function explicitSpecs(text: string) {
-  const layout = text.match(/\b(?:40%|60%|65%|75%|96%|TKL)(?!\w)/i)?.[0].toUpperCase()
-    ?? (text.match(/\b(?:alice|split|full-size) (?:layout|keyboard|board)\b/i)?.[0].split(' ')[0])
-  const switchType = text.match(/\b(linear|tactile|silent|clicky|magnetic) switch(?:es)?\b/i)?.[1]
-  const sound = text.match(/\b(thocky|clacky|creamy|marbly|quiet)\b/i)?.[0]
-  const asTitle = (value?: string) => value && value.charAt(0).toUpperCase() + value.slice(1).toLowerCase()
-  return {
-    layout: layout?.toUpperCase() === 'TKL' ? 'TKL' : asTitle(layout),
-    switchType: asTitle(switchType), sound: asTitle(sound),
-  }
-}
+const redditImage = (url?: string) => providerUrl(url, ['i.redd.it', 'preview.redd.it'])
 
 interface RedditPost {
-  id?: string; title?: string; permalink?: string; selftext?: string; subreddit?: string
+  id?: string; title?: string; permalink?: string; selftext?: string; subreddit?: string; link_flair_text?: string
   over_18?: boolean; stickied?: boolean; url?: string
-  media?: { reddit_video?: { fallback_url?: string } }
+  media?: { reddit_video?: { fallback_url?: string; hls_url?: string } }
   preview?: { images?: { source?: { url?: string } }[] }
+  gallery_data?: { items?: { media_id: string }[] }
+  media_metadata?: Record<string, { s?: { u?: string } }>
 }
 
 export function parseRedditPosts(response: unknown, subreddit: string): Build[] {
   const posts = (response as { data?: { children?: { data?: RedditPost }[] } } | null)?.data?.children
   if (!Array.isArray(posts)) return []
-  return posts.flatMap(({ data: post }) => {
-    if (!post?.id || !post.title || !post.permalink?.startsWith('/r/') || post.stickied || post.over_18) return []
-    const video = parseUrl(post.media?.reddit_video?.fallback_url ?? '')
-    const image = parseUrl((post.preview?.images?.[0]?.source?.url || post.url || '').replaceAll('&amp;', '&'))
-    const media = video?.hostname === 'v.redd.it' ? { type: 'video' as const, url: video.href }
-      : image && ['i.redd.it', 'preview.redd.it'].includes(image.hostname) ? { type: 'image' as const, url: image.href }
-        : undefined
+  return posts.flatMap(entry => {
+    const post = entry?.data
+    if (!post?.id || typeof post.title !== 'string' || typeof post.permalink !== 'string'
+      || !/^\/r\/\w+\/comments\/\w+(?:\/|$)/.test(post.permalink) || post.stickied || post.over_18) return []
+    const video = post.media?.reddit_video
+    const fallback = providerUrl(video?.fallback_url, ['v.redd.it'])
+    const hls = providerUrl(video?.hls_url, ['v.redd.it'])
+    const images = (post.gallery_data?.items ?? []).flatMap(item => redditImage(post.media_metadata?.[item.media_id]?.s?.u) ?? [])
+    const image = redditImage(post.preview?.images?.[0]?.source?.url) ?? redditImage(post.url)
+    const media: Media | undefined = hls || fallback ? { type: 'video', url: fallback ?? hls!, hls }
+      : images.length > 1 ? { type: 'gallery', urls: images }
+        : images[0] || image ? { type: 'image', url: images[0] || image! } : undefined
     return [{
-      id: `reddit:${post.id}`, source: 'Reddit', name: post.title,
-      credit: `r/${post.subreddit || subreddit}`, url: `https://www.reddit.com${post.permalink}`,
+      id: 'reddit:' + post.id, source: 'Reddit', name: post.title,
+      credit: 'r/' + (post.subreddit || subreddit), url: 'https://www.reddit.com' + post.permalink,
       blurb: post.selftext?.slice(0, 1500), media,
-      ...explicitSpecs(`${post.title} ${post.selftext || ''}`),
+      ...extractSpecs({ title: post.title, flair: post.link_flair_text, selftext: post.selftext }),
     }]
   })
 }
 
-async function json(url: URL | string, signal: AbortSignal): Promise<unknown> {
-  const result = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) })
-  if (!result.ok) throw new Error(`HTTP ${result.status}`)
-  return result.json()
-}
-
-async function reddit(input: string, signal: AbortSignal) {
-  const names = splitEntries(input).map(name => name.replace(/^(?:\/?r\/)/i, ''))
-    .filter(name => /^[\w]{2,21}$/.test(name)).slice(0, 8)
-  if (!names.length) return { builds: [], note: 'Enter a subreddit name to load posts.' }
-  const results = await Promise.allSettled(names.map(async name => {
-    const listing = isTauri()
-      ? await invoke('reddit_listing', { subreddit: name })
-      : await json(`https://www.reddit.com/r/${name}/hot.json?limit=12&raw_json=1`, signal)
-    return parseRedditPosts(listing, name)
-  }))
-  const builds = results.flatMap(result => result.status === 'fulfilled' ? result.value : [])
-  const errors = results.filter(result => result.status === 'rejected').length
+function youtubeClip(id: string, title: string, options: {
+  credit?: string; thumbnail?: string; description?: string; shorts?: boolean
+} = {}): Build {
   return {
-    builds,
-    note: errors ? `Reddit blocked or could not load ${errors === names.length ? 'the public feed' : 'some communities'}; try again later.`
-      : builds.length ? `${builds.length} posts loaded` : 'No eligible posts found.',
+    id: 'youtube:' + id, source: 'YouTube Shorts', name: title, credit: options.credit || 'YouTube',
+    url: 'https://www.youtube.com/' + (options.shorts === false ? 'watch?v=' : 'shorts/') + id,
+    blurb: options.description?.slice(0, 1500),
+    media: {
+      type: 'embed', url: 'https://www.youtube-nocookie.com/embed/' + id + '?playsinline=1',
+      thumbnail: providerUrl(options.thumbnail, ['i.ytimg.com']),
+    },
+    ...extractSpecs({ title, description: options.description }),
   }
 }
 
-async function youtube(config: SourcesConfig, signal: AbortSignal) {
-  const links = splitEntries(config.youtubeLinks)
-  const imported = links.flatMap(link => clipFromLink('YouTube Shorts', link) ?? [])
-  const skipped = links.length - imported.length
-  const linkNote = skipped ? ` ${skipped} invalid Shorts link(s) skipped.` : ''
-  const query = config['YouTube Shorts'].input.trim()
-  if (!config.youtubeKey.trim() || !query) {
-    return {
-      builds: imported,
-      note: (imported.length ? `${imported.length} linked Shorts.` : 'Add Shorts links or a YouTube API key and search.') + linkNote,
+interface ShortsLockup {
+  overlayMetadata?: { primaryText?: { content?: string } }
+  onTap?: { innertubeCommand?: { reelWatchEndpoint?: {
+    videoId?: string; thumbnail?: { thumbnails?: { url?: string }[] }
+  } } }
+}
+
+export function parseYouTubeShorts(html: string, credit?: string): Build[] {
+  const payload = html.match(/\bytInitialData\s*=\s*(\{[\s\S]*?\})\s*;?\s*<\/script>/)?.[1]
+  if (!payload) return []
+  const data = JSON.parse(payload) as { contents?: unknown }
+  const builds: Build[] = []
+  const seen = new Set<string>()
+  const pending = [data.contents]
+  while (pending.length && builds.length < 12) {
+    const node = pending.pop()
+    if (!node || typeof node !== 'object') continue
+    const lockup = (node as { shortsLockupViewModel?: ShortsLockup }).shortsLockupViewModel
+    if (!lockup) {
+      for (const child of Object.values(node).reverse()) pending.push(child)
+      continue
+    }
+    const video = lockup.onTap?.innertubeCommand?.reelWatchEndpoint
+    const id = video?.videoId
+    const title = lockup.overlayMetadata?.primaryText?.content
+    if (typeof id === 'string' && youtubeId.test(id) && !seen.has(id) && typeof title === 'string') {
+      seen.add(id)
+      builds.push(youtubeClip(id, title, { credit, thumbnail: video?.thumbnail?.thumbnails?.[0]?.url }))
     }
   }
-  const url = new URL('https://www.googleapis.com/youtube/v3/search')
-  url.search = new URLSearchParams({
-    part: 'snippet', type: 'video', videoDuration: 'short', videoEmbeddable: 'true',
-    safeSearch: 'strict', maxResults: '12', q: query, key: config.youtubeKey.trim(),
-  }).toString()
-  try {
-    const result = await json(url, signal) as { items?: { id: { videoId?: string }; snippet: { title: string; channelTitle: string } }[] }
-    const found = (result.items ?? []).flatMap(({ id, snippet }) =>
-      id.videoId && youtubeId.test(id.videoId)
-        ? [{ ...youtubeClip(id.videoId, snippet), ...explicitSpecs(snippet.title) }]
-        : [])
-    return { builds: [...found, ...imported], note: `${found.length} short-video search matches · ${imported.length} linked Shorts.${linkNote}` }
-  } catch {
-    return { builds: imported, note: 'YouTube search unavailable; check the API key, restrictions or quota.' + linkNote }
-  }
+  return builds
 }
 
-async function linked(source: 'Instagram Reels' | 'TikTok', input: string, signal: AbortSignal) {
-  const links = splitEntries(input).slice(0, 20)
-  const builds = links.flatMap(link => clipFromLink(source, link) ?? [])
-  const enriched = source === 'TikTok' ? await Promise.all(builds.map(async build => {
+export function parseYouTubeSearch(response: unknown): Build[] {
+  const items = (response as { items?: { id?: { videoId?: string }; snippet?: {
+    title?: string; channelTitle?: string; description?: string; thumbnails?: { high?: { url?: string } }
+  } }[] } | null)?.items
+  if (!Array.isArray(items)) return []
+  return items.flatMap(item => {
+    const videoId = item?.id?.videoId
+    const snippet = item?.snippet
+    if (typeof videoId !== 'string' || !youtubeId.test(videoId) || typeof snippet?.title !== 'string') return []
+    return youtubeClip(videoId, snippet.title, {
+      credit: snippet.channelTitle, description: snippet.description, thumbnail: snippet.thumbnails?.high?.url, shorts: false,
+    })
+  })
+}
+
+function endpoint(base: string, params: Record<string, string> = {}) {
+  const url = new URL(base)
+  url.search = new URLSearchParams(params).toString()
+  return url
+}
+
+async function request(url: URL, signal: AbortSignal, bearer?: string): Promise<string> {
+  signal.throwIfAborted()
+  if (isTauri()) return invoke('source_request', { url: url.href, bearer })
+  const result = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) })
+  if (!result.ok) throw new Error('HTTP ' + result.status)
+  return result.text()
+}
+
+async function json(url: URL, signal: AbortSignal, bearer?: string): Promise<unknown> {
+  return JSON.parse(await request(url, signal, bearer))
+}
+
+const failure = (error: unknown) => {
+  const message = typeof error === 'string' ? error : error instanceof Error ? error.message : ''
+  return /^HTTP \d{3}$/.test(message) ? ' (' + message + ')' : ''
+}
+type SourceResult = { builds: Build[]; note: string; cursors?: Record<string, string> }
+
+let oauth: { id: string; expires: number; token: Promise<string> } | undefined
+function redditToken(id: string) {
+  if (oauth?.id === id && oauth.expires > Date.now()) return oauth.token
+  const entry = {
+    id, expires: Infinity,
+    token: invoke<{ access_token: string; expires_in?: number }>('reddit_access_token', { clientId: id }).then(result => {
+      entry.expires = Date.now() + Math.max(0, (result.expires_in ?? 3600) - 60) * 1000
+      return result.access_token
+    }).catch((error: unknown) => { if (oauth === entry) oauth = undefined; throw error }),
+  }
+  oauth = entry
+  return entry.token
+}
+
+async function reddit(config: SourcesConfig, query: string, signal: AbortSignal, cursors?: Record<string, string>): Promise<SourceResult> {
+  const names = splitEntries(config.Reddit.input).map(name => name.replace(/^\/?r\//i, ''))
+    .filter(name => /^\w{2,21}$/.test(name) && (!cursors || Object.hasOwn(cursors, name))).slice(0, 8)
+  if (!names.length) return { builds: [], note: 'Enter a subreddit name in Sources.' }
+  const clientId = config.redditClientId.trim()
+  let token: string | undefined
+  let oauthNote = ''
+  if (clientId && isTauri()) {
+    try { token = await redditToken(clientId) }
+    catch (error) { oauthNote = 'Reddit OAuth unavailable' + failure(error) + '; trying public listings. ' }
+  }
+  const results = await Promise.allSettled(names.map(async name => {
+    const base = 'https://' + (token ? 'oauth.reddit.com' : 'www.reddit.com') + '/r/' + name
+    const path = (query ? 'search' : 'hot') + (token ? '' : '.json')
+    const params: Record<string, string> = { limit: '12', raw_json: '1' }
+    if (query) Object.assign(params, { q: query, restrict_sr: 'on', sort: 'relevance' })
+    if (cursors) params.after = cursors[name]
+    const listing = await json(endpoint(base + '/' + path, params), signal, token)
+    const after = (listing as { data?: { after?: string } } | null)?.data?.after
+    return { builds: parseRedditPosts(listing, name), after: typeof after === 'string' && after !== cursors?.[name] ? after : '', name }
+  }))
+  const builds = results.flatMap(result => result.status === 'fulfilled' ? result.value.builds : [])
+  const next = Object.fromEntries(results.flatMap(result => result.status === 'fulfilled' && result.value.after
+    ? [[result.value.name, result.value.after]] : []))
+  const errors = results.filter(result => result.status === 'rejected')
+  const note = errors.length ? errors.length + ' Reddit communities blocked or unavailable' + failure(errors[0].reason) + '.'
+    : builds.length ? builds.length + ' Reddit posts loaded.' : 'No eligible Reddit posts found.'
+  return { builds, note: oauthNote + note, cursors: next }
+}
+
+async function youtubeChannel(channel: string, signal: AbortSignal) {
+  const id = /^UC[\w-]{22}$/.test(channel) ? channel : undefined
+  const base = 'https://www.youtube.com/'
+  const page = request(endpoint(base + (id ? 'channel/' + id : channel) + '/shorts'), signal)
+  const rss = id ? request(endpoint(base + 'feeds/videos.xml', { channel_id: id }), signal).catch(() => '') : ''
+  const [html, xml] = await Promise.all([page, rss])
+  const clips = parseYouTubeShorts(html, channel)
+  if (!xml) return clips
+  // Channel RSS includes regular uploads. Enrich only IDs verified by the Shorts tab.
+  const document = new DOMParser().parseFromString(xml, 'application/xml')
+  const entries = new Map(Array.from(document.getElementsByTagName('entry')).map(entry => [
+    entry.getElementsByTagName('yt:videoId')[0]?.textContent,
+    entry.getElementsByTagName('media:description')[0]?.textContent,
+  ]))
+  return clips.map(clip => {
+    const description = entries.get(clip.id.slice('youtube:'.length))
+    return description ? { ...clip, blurb: description.slice(0, 1500), ...extractSpecs({ title: clip.name, description }) } : clip
+  })
+}
+
+async function youtube(config: SourcesConfig, query: string, signal: AbortSignal, cursors?: Record<string, string>): Promise<SourceResult> {
+  const phrase = query || config['YouTube Shorts'].input.trim()
+  const key = config.youtubeKey.trim()
+  let note = ''
+  if (key && phrase) {
     try {
-      const endpoint = new URL('https://www.tiktok.com/oembed')
-      endpoint.searchParams.set('url', build.url)
-      const info = await json(endpoint, signal) as { title?: string; author_name?: string }
-      return info.title ? { ...build, name: info.title, credit: info.author_name || build.credit, ...explicitSpecs(info.title) } : build
-    } catch {
-      return build
+      const result = await json(endpoint('https://www.googleapis.com/youtube/v3/search', {
+        part: 'snippet', type: 'video', videoDuration: 'short', videoEmbeddable: 'true',
+        safeSearch: 'strict', maxResults: '12', q: phrase + ' #shorts', key,
+        ...(cursors ? { pageToken: cursors.page } : {}),
+      }), signal)
+      const builds = parseYouTubeSearch(result)
+      const page = (result as { nextPageToken?: string } | null)?.nextPageToken
+      if (builds.length) return { builds, note: builds.length + ' YouTube results; the Data API also returns regular short videos.',
+        cursors: typeof page === 'string' && page !== cursors?.page ? { page } : undefined }
+      note = 'No results from the YouTube Data API. '
+    } catch (error) {
+      note = 'YouTube API unavailable' + failure(error) + '; check your key or quota. '
     }
-  })) : builds
-  const skipped = links.length - builds.length
-  return { builds: enriched, note: builds.length || skipped
-    ? `${builds.length} linked clips.${skipped ? ` ${skipped} invalid links skipped.` : ''}`
-    : 'Add public clip links to see them here.' }
+  }
+  if (cursors) return { builds: [], note: note || 'No additional YouTube results.' }
+  if (!isTauri()) return { builds: [], note: note + 'Use the desktop/mobile app for keyless YouTube, or enter a Data API key in Sources.' }
+  const channels = query ? [] : splitEntries(config.youtubeChannels)
+    .filter(channel => /^(?:@[\w.-]{1,64}|UC[\w-]{22})$/.test(channel)).slice(0, 4)
+  const tasks = channels.map(channel => youtubeChannel(channel, signal))
+  if (phrase) tasks.push(request(endpoint('https://www.youtube.com/results', {
+    search_query: phrase, sp: 'EgIYAQ==',
+  }), signal).then(html => parseYouTubeShorts(html)))
+  const results = await Promise.allSettled(tasks)
+  const builds = results.flatMap(result => result.status === 'fulfilled' ? result.value : [])
+  const errors = results.filter(result => result.status === 'rejected')
+  return { builds, note: note + (builds.length ? builds.length + ' YouTube Shorts loaded. '
+    : 'No YouTube Shorts found. ') + (errors.length ? 'Some public YouTube requests failed' + failure(errors[0].reason) + '.' : '') }
 }
 
-export async function fetchFeed(config: SourcesConfig, signal: AbortSignal): Promise<Feed> {
-  const feed: Feed = { builds: [], notes: {} }
-  const active = SOURCES.filter(source => config[source].enabled)
+export function mixBuilds(...lists: Build[][]): Build[] {
+  const seen = new Set<string>()
+  const builds: Build[] = []
+  for (let row = 0; row < Math.max(0, ...lists.map(list => list.length)); row++) {
+    for (const list of lists) {
+      const build = list[row]
+      if (build && !seen.has(build.id)) { seen.add(build.id); builds.push(build) }
+    }
+  }
+  return builds
+}
+
+export function learnedQuery(affinities: Affinity[] = []) {
+  const categories = new Set<string>()
+  const terms = affinities.flatMap(({ feature, weight }) => {
+    const [category, value] = feature.split(' · ', 2)
+    if (weight <= 0 || !value || categories.has(category) || !['Layout', 'Mount', 'Switch type', 'Sound', 'Case'].includes(category)) return []
+    categories.add(category)
+    return value.toLowerCase()
+  }).slice(0, 4)
+  return terms.length ? terms.join(' ') + ' mechanical keyboard' : ''
+}
+
+export async function fetchFeed(config: SourcesConfig, signal: AbortSignal, query = '',
+  cursors?: Partial<Record<SocialSource, Record<string, string>>>): Promise<Feed> {
+  const active = SOURCES.filter(source => config[source].enabled && (!cursors || cursors[source]))
   const results = await Promise.all(active.map(async source => {
-    const input = config[source].input
     try {
-      if (source === 'Reddit') return await reddit(input, signal)
-      if (source === 'YouTube Shorts') return await youtube(config, signal)
-      return await linked(source, input, signal)
+      return source === 'Reddit' ? await reddit(config, query, signal, cursors?.[source]) : await youtube(config, query, signal, cursors?.[source])
     } catch {
       return { builds: [], note: 'Could not load this source. Try again later.' }
     }
   }))
-  const seen = new Set<string>()
-  const rows = Math.max(0, ...results.map(({ builds }) => builds.length))
-  for (let row = 0; row < rows; row++) {
-    for (const result of results) {
-      const build = result.builds[row]
-      if (build && !seen.has(build.id)) {
-        seen.add(build.id)
-        feed.builds.push(build)
-      }
-    }
-  }
-  results.forEach((result, i) => { feed.notes[active[i]] = result.note })
-  return feed
+  const notes: Feed['notes'] = {}
+  const next: NonNullable<typeof cursors> = {}
+  results.forEach((result, i) => {
+    notes[active[i]] = result.note
+    if (result.cursors && Object.keys(result.cursors).length) next[active[i]] = result.cursors
+  })
+  return { builds: mixBuilds(...results.map(result => result.builds)), notes,
+    more: Object.keys(next).length ? () => fetchFeed(config, signal, query, next) : undefined }
 }

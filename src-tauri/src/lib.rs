@@ -2,29 +2,96 @@ use std::time::Duration;
 use tauri_plugin_opener::OpenerExt;
 
 #[tauri::command]
-async fn reddit_listing(
+async fn reddit_access_token(
     client: tauri::State<'_, reqwest::Client>,
-    subreddit: String,
+    client_id: String,
 ) -> Result<serde_json::Value, String> {
-    if !(2..=21).contains(&subreddit.len())
-        || !subreddit
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    {
-        return Err("Invalid subreddit name".into());
+    if !slug(&client_id, 64) {
+        return Err("Invalid Reddit client ID".into());
     }
-
-    client
-        .get(format!(
-            "https://www.reddit.com/r/{subreddit}/hot.json?limit=12&raw_json=1"
-        ))
+    let response = client
+        .post("https://www.reddit.com/api/v1/access_token")
+        .basic_auth(client_id, Some(""))
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body("grant_type=https%3A%2F%2Foauth.reddit.com%2Fgrants%2Finstalled_client&device_id=DO_NOT_TRACK_THIS_DEVICE&scope=read")
         .send()
         .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(|err| err.without_url().to_string())?
-        .json()
+        .map_err(|_| "Could not connect to Reddit OAuth")?;
+    let body = source_body(response).await?;
+    let data: serde_json::Value =
+        serde_json::from_str(&body).map_err(|_| "Invalid Reddit OAuth response")?;
+    if data["access_token"].as_str().is_none() {
+        return Err("Reddit did not issue an access token".into());
+    }
+    Ok(data)
+}
+
+fn slug(value: &str, max: usize) -> bool {
+    !value.is_empty()
+        && value.len() <= max
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+}
+
+#[tauri::command]
+async fn source_request(
+    client: tauri::State<'_, reqwest::Client>,
+    url: String,
+    bearer: Option<String>,
+) -> Result<String, String> {
+    let url = reqwest::Url::parse(&url).map_err(|_| "Invalid source URL")?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.fragment().is_some()
+    {
+        return Err("Unsupported source URL".into());
+    }
+
+    let path: Vec<_> = url.path().split('/').collect();
+    match (url.host_str(), path.as_slice(), bearer.is_some()) {
+        (Some("www.reddit.com"), ["", "r", name, "hot.json" | "search.json"], false)
+        | (Some("oauth.reddit.com"), ["", "r", name, "hot" | "search"], true)
+            if (2..=21).contains(&name.len())
+                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') => {}
+        (Some("www.youtube.com"), ["", "results"], false)
+        | (Some("www.youtube.com"), ["", "feeds", "videos.xml"], false)
+        | (Some("www.googleapis.com"), ["", "youtube", "v3", "search"], false) => {}
+        (Some("www.youtube.com"), ["", handle, "shorts"], false)
+            if handle.strip_prefix('@').is_some_and(|name| slug(name, 64)) => {}
+        (Some("www.youtube.com"), ["", "channel", id, "shorts"], false) if slug(id, 64) => {}
+        _ => return Err("Unsupported source URL".into()),
+    }
+
+    let mut request = client.get(url);
+    if let Some(token) = bearer {
+        request = request.bearer_auth(token);
+    }
+    let response = request
+        .send()
         .await
-        .map_err(|_| "Reddit returned an unreadable listing".into())
+        .map_err(|_| "Could not connect to the source")?;
+    source_body(response).await
+}
+
+async fn source_body(mut response: reqwest::Response) -> Result<String, String> {
+    if !response.status().is_success() {
+        return Err(format!("HTTP {}", response.status().as_u16()));
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "Could not read source response")?
+    {
+        if body.len() + chunk.len() > 6_000_000 {
+            return Err("Source response exceeded size limit".into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    String::from_utf8(body).map_err(|_| "Source returned invalid text".into())
 }
 
 #[tauri::command]
@@ -36,22 +103,7 @@ fn open_external(app: tauri::AppHandle, url: String) -> Result<(), String> {
         || parsed.port().is_some()
         || !matches!(
             parsed.host_str(),
-            Some(
-                "www.reddit.com"
-                    | "www.youtube.com"
-                    | "www.instagram.com"
-                    | "www.tiktok.com"
-                    | "modedesigns.com"
-                    | "www.keychron.com"
-                    | "wooting.io"
-                    | "meletrix.com"
-                    | "drop.com"
-                    | "www.zsa.io"
-                    | "happyhackingkb.com"
-                    | "www.qwertykeys.com"
-                    | "commons.wikimedia.org"
-                    | "creativecommons.org"
-            )
+            Some("www.reddit.com" | "www.youtube.com")
         )
     {
         return Err("Unsupported source URL".into());
@@ -87,7 +139,11 @@ pub fn run() {
     tauri::Builder::default()
         .manage(client)
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![reddit_listing, open_external])
+        .invoke_handler(tauri::generate_handler![
+            source_request,
+            reddit_access_token,
+            open_external
+        ])
         .run(tauri::generate_context!())
         .expect("error while running KeebSwiper");
 }

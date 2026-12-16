@@ -1,4 +1,4 @@
-import { defaultFilters, type Filters, type Vote } from './domain'
+import { defaultFilters, type Build, type Filters, type Vote } from './domain'
 import { defaultSources, type SourcesConfig } from './sources'
 
 export const STORAGE_KEY = 'keebswiper:v1'
@@ -7,14 +7,27 @@ export interface LocalProfile {
   filters: Filters
   sources: SourcesConfig
   autoSound: boolean
-  saved: string[]
+  saved: Build[]
+  deck: { active?: Build; seen: string[] }
+}
+
+function restore(initial: LocalProfile, json: string): LocalProfile {
+  const stored = JSON.parse(json) as Partial<LocalProfile>
+  const sources = { ...defaultSources(), ...stored.sources }
+  return {
+    ...initial, ...stored,
+    sources: JSON.stringify(sources) === JSON.stringify(initial.sources) ? initial.sources : sources,
+    saved: (stored.saved ?? []).filter(build => typeof build === 'object' && build?.id),
+  }
 }
 
 export function readProfile(storage?: Pick<Storage, 'getItem'>): LocalProfile {
-  const initial = { votes: [], filters: defaultFilters(), sources: defaultSources(), autoSound: true, saved: [] }
+  const initial: LocalProfile = {
+    votes: [], filters: defaultFilters(), sources: defaultSources(), autoSound: true, saved: [], deck: { seen: [] },
+  }
   try {
     const json = (storage ?? globalThis.localStorage).getItem(STORAGE_KEY)
-    return json ? { ...initial, ...JSON.parse(json) } : initial
+    return json ? restore(initial, json) : initial
   } catch {
     return initial
   }
@@ -31,13 +44,14 @@ export function writeProfile(profile: LocalProfile, storage?: Pick<Storage, 'set
 }
 
 export function updateProfile(current: LocalProfile, change: (profile: LocalProfile) => LocalProfile,
-  storage?: Pick<Storage, 'getItem' | 'setItem'>) {
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null) {
   let target
   let latest = current
   try {
-    target = storage ?? globalThis.localStorage
+    target = storage === null ? undefined : storage ?? globalThis.localStorage
+    if (!target) return { profile: change(current), persistent: false }
     const json = target.getItem(STORAGE_KEY)
-    if (json) latest = { ...current, ...JSON.parse(json) }
+    if (json) latest = restore(current, json)
   } catch {
     target = undefined
   }

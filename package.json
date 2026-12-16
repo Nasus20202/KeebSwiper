@@ -11,10 +11,13 @@
     "lint": "tsc --noEmit",
     "test": "npm run engine && vitest run",
     "preview": "vite preview --host 0.0.0.0",
+    "icons": "tauri icon design/icon.svg",
+    "pretauri": "npm run icons",
     "tauri": "tauri"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",
+    "hls.js": "1.7.5",
     "lucide-react": "1.93.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"

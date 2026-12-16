@@ -1,14 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Heart, Keyboard, Layers2, SlidersHorizontal, Sparkles, UserRound } from 'lucide-react'
-import { catalog } from './catalog'
 import { Actions, Deck } from './Deck'
 import { matches, type Build, type Filters, type Profile, type Reaction } from './domain'
 import { learn, loadEngine } from './engine/model'
 import type { Gesture } from './gestures'
 import { Detail, FilterPanel, Likes, ProfilePanel, Suggestions } from './Panels'
 import { addVote, readProfile, updateProfile, type LocalProfile } from './persistence'
-import { fetchFeed, type Feed, type SourcesConfig } from './sources'
+import { fetchFeed, learnedQuery, mixBuilds, type Feed, type SourcesConfig } from './sources'
 import './styles.css'
 
 const tabs = [
@@ -26,7 +25,14 @@ function App() {
   const [tab, setTab] = useState<Tab>('Swipe')
   const [detail, setDetail] = useState<Build>()
   const [currentId, setCurrentId] = useState<string>()
+  const [restored, setRestored] = useState<Build>()
+  const [progress, setProgress] = useState(0)
   const [feed, setFeed] = useState<Feed>({ builds: [], notes: {} })
+  const [searchFeed, setSearchFeed] = useState<Feed>({ builds: [], notes: {} })
+  const [manualQuery, setManualQuery] = useState('')
+  const [searchLoading, setSearchLoading] = useState(false)
+  const [paging, setPaging] = useState(false)
+  const [pages, setPages] = useState(0)
   const [loading, setLoading] = useState(true)
   const [refresh, setRefresh] = useState(0)
   const [model, setModel] = useState<Profile>()
@@ -34,11 +40,13 @@ function App() {
   const [toast, setToast] = useState('')
   const main = useRef<HTMLElement>(null)
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const lastVote = useRef(0)
   const currentProfile = useRef(profile)
+  const storageAvailable = useRef(true)
+  const wheelDetails = useRef(0)
 
   function changeProfile(change: (profile: LocalProfile) => LocalProfile) {
-    const result = updateProfile(currentProfile.current, change)
+    const result = updateProfile(currentProfile.current, change, storageAvailable.current ? undefined : null)
+    storageAvailable.current = result.persistent
     currentProfile.current = result.profile
     setProfile(result.profile)
     setPersistent(result.persistent)
@@ -48,39 +56,98 @@ function App() {
   useEffect(() => {
     const controller = new AbortController()
     setLoading(true)
-    void fetchFeed(sourceSettings, controller.signal).then(result => {
+    void loadEngine().then(() => fetchFeed(sourceSettings, controller.signal)).then(result => {
       if (controller.signal.aborted) return
       setFeed(result)
       setLoading(false)
+    }).catch(() => {
+      if (controller.signal.aborted) return
+      setFeed({ builds: [], notes: {} })
+      setLoading(false)
+      setModelError(true)
     })
     return () => controller.abort()
   }, [sourceSettings, refresh])
 
   const votes = profile.votes
   const filters = profile.filters
+  const query = manualQuery || learnedQuery(model?.affinities)
+  useEffect(() => {
+    setSearchFeed({ builds: [], notes: {} })
+    if (!query) { setSearchLoading(false); return }
+    const controller = new AbortController()
+    setSearchLoading(true)
+    const timer = setTimeout(() => {
+      void loadEngine().then(() => fetchFeed(sourceSettings, controller.signal, query)).then(result => {
+        if (!controller.signal.aborted) setSearchFeed(result)
+      }).catch(() => {}).finally(() => {
+        if (!controller.signal.aborted) setSearchLoading(false)
+      })
+    }, manualQuery ? 0 : 750)
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [sourceSettings, query, manualQuery, refresh])
+
+  const available = useMemo(() => mixBuilds(searchFeed.builds, feed.builds)
+    .filter(build => sourceSettings[build.source].enabled && matches(build, filters)), [searchFeed, feed, sourceSettings, filters])
   useEffect(() => {
     let canceled = false
     void loadEngine().then(() => {
-      if (!canceled) setModel(learn(votes, catalog))
+      if (!canceled) setModel(learn(votes, available))
     }).catch(() => {
       if (!canceled) setModelError(true)
     })
     return () => { canceled = true }
-  }, [votes])
+  }, [votes, available])
 
-  useEffect(() => { if (main.current) main.current.scrollTop = 0 }, [tab, detail])
+  useLayoutEffect(() => { if (main.current) main.current.scrollTop = 0 }, [tab, detail])
   useEffect(() => () => clearTimeout(toastTimer.current), [])
 
   const history = new Set(votes.map(vote => vote.build.id))
-  const offline = catalog.filter(build => matches(build, filters))
-  const online = feed.builds.filter(build => build.source !== 'Catalog' && sourceSettings[build.source].enabled && matches(build, filters))
-  const deck: Build[] = []
-  for (let i = 0; i < Math.max(offline.length, online.length); i++) {
-    for (const build of [offline[i], online[i]]) {
-      if (build && !history.has(build.id)) deck.push(build)
+  const deck = available.filter(build => !history.has(build.id))
+  const savedCard = profile.deck.active
+  const canRestore = savedCard && sourceSettings[savedCard.source]?.enabled && !history.has(savedCard.id) && matches(savedCard, filters)
+  const current = restored ?? deck.find(build => build.id === currentId) ?? (canRestore ? savedCard : undefined)
+    ?? deck.find(build => !profile.deck.seen.includes(build.id)) ?? deck[0]
+  const liveCount = feed.builds.length + searchFeed.builds.length
+  const deckStatus = modelError ? 'The on-device engine could not start. Reload the app to try again.'
+    : liveCount ? undefined : Object.values({ ...feed.notes, ...searchFeed.notes }).join(' ') || 'Turn on a source to discover keyboards.'
+
+  useEffect(() => {
+    if (!current || restored || current.id === profile.deck.active?.id) return
+    changeProfile(state => ({ ...state, deck: {
+      active: current,
+      seen: [...new Set([...state.deck.seen, current.id])].slice(-500),
+    } }))
+  }, [current, restored, profile.deck.active?.id])
+
+  useEffect(() => { setPages(0) }, [sourceSettings, refresh, query])
+  const nextPage = searchFeed.more ?? feed.more
+  useEffect(() => {
+    if (!nextPage || pages >= 4 || deck.length > 1 || loading || searchLoading) return
+    let stale = false
+    setPaging(true)
+    const applyPage = searchFeed.more ? setSearchFeed : setFeed
+    void nextPage().then(next => {
+      if (stale) return
+      applyPage(previous => previous.more === nextPage ? {
+        builds: [...new Map([...previous.builds, ...next.builds].map(build => [build.id, build])).values()],
+        notes: { ...previous.notes, ...next.notes },
+        more: next.more,
+      } : previous)
+      setPages(count => count + 1)
+    }).finally(() => { if (!stale) setPaging(false) })
+    return () => { stale = true; setPaging(false) }
+  }, [nextPage, searchFeed.more, deck.length, loading, searchLoading, pages])
+
+  useLayoutEffect(() => {
+    const element = main.current
+    if (!detail || !element) return
+    const preventMomentum = (event: WheelEvent) => {
+      if (performance.now() < wheelDetails.current) event.preventDefault()
     }
-  }
-  const current = deck.find(build => build.id === currentId) ?? deck[0]
+    element.addEventListener('wheel', preventMomentum, { passive: false })
+    return () => element.removeEventListener('wheel', preventMomentum)
+  }, [detail])
 
   function announce(message: string) {
     clearTimeout(toastTimer.current)
@@ -96,32 +163,41 @@ function App() {
   }
 
   function vote(build: Build, reaction: Reaction) {
-    const now = performance.now()
-    if (now - lastVote.current < 325 && lastVote.current !== 0) return
-    lastVote.current = now
-    changeProfile(previous => ({ ...previous, votes: addVote(previous.votes, { build, reaction }) }))
-    setCurrentId(deck[deck.indexOf(build) + 1]?.id)
+    if (currentProfile.current.votes.some(item => item.build.id === build.id)) return
+    const following = deck[deck.indexOf(build) + 1] ?? deck.find(item => item.id !== build.id)
+    changeProfile(previous => ({ ...previous, votes: addVote(previous.votes, { build, reaction }), deck: {
+      active: following, seen: [...new Set([...previous.deck.seen, build.id])].slice(-500),
+    } }))
+    setRestored(undefined)
+    setProgress(count => count + 1)
+    setCurrentId(following?.id)
     setDetail(undefined)
     announce({ reject: 'Passed', like: 'Added to My likes', superLike: 'Super liked ★' }[reaction])
   }
 
-  function gesture(action: Gesture) {
+  function gesture(action: Gesture, wheel = false) {
     if (!current) return
-    if (action === 'details') setDetail(current)
+    if (action === 'details') {
+      wheelDetails.current = wheel ? performance.now() + 300 : 0
+      setDetail(current)
+    }
     else vote(current, action)
   }
 
   function undo() {
     const previous = votes.at(-1)
     if (!previous) return
-    lastVote.current = 0
-    changeProfile(state => ({ ...state, votes: state.votes.filter(vote => vote.build.id !== previous.build.id) }))
+    changeProfile(state => ({ ...state, votes: state.votes.filter(vote => vote.build.id !== previous.build.id),
+      deck: { ...state.deck, active: previous.build } }))
+    setRestored(previous.build)
+    setProgress(count => Math.max(0, count - 1))
     setCurrentId(previous.build.id)
     announce('Last swipe undone')
   }
 
-  function apply(next: Filters, sources: SourcesConfig) {
-    changeProfile(previous => ({ ...previous, filters: next, sources }))
+  function apply(next: Filters) {
+    changeProfile(previous => ({ ...previous, filters: next, deck: { ...previous.deck, active: undefined } }))
+    setRestored(undefined)
     setCurrentId(undefined)
     setRefresh(value => value + 1)
     select('Swipe')
@@ -137,18 +213,29 @@ function App() {
     {!persistent && <div className="storage-warning" role="alert">Local storage is unavailable. Swipes may be lost when the app closes.</div>}
     <main ref={main} className={isDeck ? 'deck-main' : undefined}>
       {detail ? <Detail build={detail} back={() => setDetail(undefined)} autoSound={profile.autoSound} />
-        : tab === 'Swipe' ? <Deck build={current} total={deck.length} autoSound={profile.autoSound}
-          gesture={gesture} rewind={votes.length ? undo : undefined} filters={() => select('Filters')} />
-          : tab === 'Filters' ? <FilterPanel filters={filters} sourceSettings={sourceSettings} notes={feed.notes} loading={loading} apply={apply} />
+        : tab === 'Swipe' ? <Deck build={current} total={Math.max(deck.length, current ? 1 : 0)} progress={progress} autoSound={profile.autoSound}
+          gesture={gesture} rewind={votes.length ? undo : undefined} filters={() => select('Filters')} sources={() => select('Profile')}
+          refresh={() => setRefresh(value => value + 1)} search={() => select('Suggestions')}
+          loading={loading || searchLoading || paging} status={deckStatus} />
+          : tab === 'Filters' ? <FilterPanel filters={filters} apply={apply} />
             : tab === 'My likes' ? <Likes votes={votes} open={setDetail} />
               : tab === 'Suggestions' ? <Suggestions model={model} modelError={modelError} voted={votes.length > 0}
-                available={catalog.filter(build => matches(build, { ...filters, catalog: true }))} saved={profile.saved} open={setDetail}
-                save={id => changeProfile(previous => ({ ...previous,
-                  saved: previous.saved.includes(id) ? previous.saved.filter(item => item !== id) : [...previous.saved, id],
+                available={manualQuery ? available.filter(build => searchFeed.builds.some(result => result.id === build.id)) : available}
+                saved={profile.saved} open={setDetail} query={manualQuery} learned={learnedQuery(model?.affinities)}
+                search={value => { setManualQuery(value); setRefresh(count => count + 1) }} searching={searchLoading} searchNotes={searchFeed.notes}
+                save={build => changeProfile(previous => ({ ...previous,
+                  saved: previous.saved.some(item => item.id === build.id)
+                    ? previous.saved.filter(item => item.id !== build.id) : [...previous.saved, build],
                 }))} />
                 : <ProfilePanel votes={votes} model={model} autoSound={profile.autoSound}
+                  sourceSettings={sourceSettings} notes={feed.notes} loading={loading}
+                  saveSources={(sources: SourcesConfig) => {
+                    changeProfile(previous => ({ ...previous, sources }))
+                    setRestored(undefined)
+                    setRefresh(value => value + 1)
+                  }}
                   setAutoSound={autoSound => changeProfile(previous => ({ ...previous, autoSound }))}
-                  reset={() => { setCurrentId(undefined); changeProfile(previous => ({ ...previous, votes: [], saved: [] })); announce('Taste profile reset') }} />}
+                  reset={() => { setRestored(undefined); setProgress(0); setCurrentId(undefined); changeProfile(previous => ({ ...previous, votes: [], saved: [], deck: { seen: [] } })); announce('Taste profile reset') }} />}
     </main>
     {detail && tab === 'Swipe' && <div className="detail-actions"><Actions vote={reaction => vote(detail, reaction)} /></div>}
     <nav className="bottom" aria-label="Main navigation">

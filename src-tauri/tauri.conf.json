@@ -14,7 +14,7 @@
       { "title": "KeebSwiper", "width": 590, "height": 890, "minWidth": 320, "minHeight": 520 }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https://i.redd.it https://preview.redd.it https://i.ytimg.com data:; media-src 'self' https://v.redd.it; connect-src 'self' ipc: http://ipc.localhost https://www.reddit.com https://www.googleapis.com https://www.tiktok.com; frame-src https://www.youtube-nocookie.com https://www.instagram.com https://www.tiktok.com; object-src 'none'; base-uri 'self'"
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https://i.redd.it https://preview.redd.it https://i.ytimg.com data:; media-src 'self' blob: https://v.redd.it; connect-src 'self' ipc: http://ipc.localhost https://v.redd.it; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'"
     }
   },
   "bundle": {

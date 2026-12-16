@@ -1,6 +1,5 @@
 import { useEffect, useRef, type PointerEvent, type WheelEvent } from 'react'
 import { ChevronDown, Heart, RotateCcw, Star, X } from 'lucide-react'
-import { AudioPreview } from './AudioPreview'
 import type { Build, Reaction } from './domain'
 import { swipeGesture, type Gesture } from './gestures'
 import { Media } from './Media'
@@ -15,9 +14,10 @@ export function Actions({ vote, rewind }: { vote: (reaction: Reaction) => void; 
   </div>
 }
 
-export function Deck({ build, total, autoSound, gesture, rewind, filters }: {
-  build?: Build; total: number; autoSound: boolean; gesture: (value: Gesture) => void
-  rewind?: () => void; filters: () => void
+export function Deck({ build, total, progress, autoSound, gesture, rewind, filters, sources, refresh, search, loading, status }: {
+  build?: Build; total: number; progress: number; autoSound: boolean; gesture: (value: Gesture, wheel?: boolean) => void
+  rewind?: () => void; filters: () => void; sources: () => void; refresh: () => void; search: () => void
+  loading: boolean; status?: string
 }) {
   const drag = useRef<{ x: number; y: number; pointerId: number }>(undefined)
   const wheel = useRef({ at: 0, delta: 0, triggered: false })
@@ -74,14 +74,20 @@ export function Deck({ build, total, autoSound, gesture, rewind, filters }: {
     if (Math.abs(wheel.current.delta) >= 54) {
       const delta = wheel.current.delta
       wheel.current.triggered = true
-      gesture(delta > 0 ? 'details' : 'superLike')
+      gesture(delta > 0 ? 'details' : 'superLike', true)
     }
   }
 
   if (!build) return <div className="panel deck-empty">
-    <Empty title="You're all caught up" note="Widen your filters, turn on more sources, or undo your last swipe.">
+    <Empty title={loading ? 'Loading keyboards…' : status ? 'No live cards available' : "You're all caught up"}
+      note={loading ? 'Looking for keyboards on your enabled sources.'
+        : status || 'Widen your filters, refresh your sources, or undo your last swipe.'}>
       <div className="button-row">
-        <button className="button primary" onClick={filters}>Change filters</button>
+        {status ? <button className="button primary" onClick={sources}>Open sources</button>
+          : <button className="button primary" onClick={filters}>Change filters</button>}
+        <button className="button secondary" onClick={refresh} disabled={loading}>Refresh</button>
+        <button className="button secondary" onClick={search}>Search more</button>
+        {!status && <button className="button secondary" onClick={sources}>Open sources</button>}
         {rewind && <button className="button secondary" onClick={rewind}>Undo swipe</button>}
       </div>
     </Empty>
@@ -92,17 +98,17 @@ export function Deck({ build, total, autoSound, gesture, rewind, filters }: {
       onPointerUp={end} onPointerCancel={event => end(event, true)} onLostPointerCapture={event => end(event, true)}>
       <Media build={build} portrait autoSound={autoSound} controls />
       <div className="card-top" aria-hidden="true">
-        <div className="story">{Array.from({ length: Math.min(5, total) }, (_, i) => <i key={i} />)}</div>
-        <span>{build.source === 'Catalog' ? 'Curated build' : build.source}</span>
+        <div className="story">{Array.from({ length: Math.min(5, total + progress) }, (_, i) =>
+          <i key={i} className={i === progress % 5 ? 'active' : undefined} />)}</div>
+        <span>{build.source}</span>
       </div>
       <span className="swipe-stamp reject" aria-hidden="true">PASS</span>
       <span className="swipe-stamp like" aria-hidden="true">LIKE</span>
       <span className="swipe-stamp superLike" aria-hidden="true">SUPER LIKE</span>
       <div className="card-copy">
-        <div className="card-credit">{build.credit}{build.source === 'Catalog' && (build.mediaCredit ? ` · Photo by ${build.mediaCredit.author}` : ' · Illustration')}</div>
-        <h1>{build.name} {build.layout && <span>{build.layout}</span>}</h1>
+        <div className="card-credit">{build.credit}</div>
+        <h1>{build.name}</h1>
         <Tags build={build} />
-        {(build.preview || build.recording) && <AudioPreview build={build} autoSound={autoSound} />}
         <button className="details-button" aria-label="Show build details" onClick={() => gesture('details')}><ChevronDown size={26} /></button>
       </div>
     </article>

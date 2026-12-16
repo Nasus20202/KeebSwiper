@@ -1,15 +1,16 @@
-export const SOURCES = ['Reddit', 'YouTube Shorts', 'Instagram Reels', 'TikTok'] as const
+export const SOURCES = ['Reddit', 'YouTube Shorts'] as const
 export type SocialSource = typeof SOURCES[number]
-export type Source = SocialSource | 'Catalog'
 export type Reaction = 'reject' | 'like' | 'superLike'
 export type Media =
-  | { type: 'image' | 'video'; url: string }
-  | { type: 'embed'; url: string }
+  | { type: 'image'; url: string }
+  | { type: 'gallery'; urls: string[] }
+  | { type: 'video'; url: string; hls?: string }
+  | { type: 'embed'; url: string; thumbnail?: string }
 
 export interface Build {
   id: string
   name: string
-  source: Source
+  source: SocialSource
   credit: string
   url: string
   blurb?: string
@@ -19,6 +20,7 @@ export interface Build {
   mount?: string
   plate?: string
   switchType?: string
+  switchTypes?: string[]
   switches?: string
   keycapProfile?: string
   keycapMaterial?: string
@@ -26,10 +28,7 @@ export interface Build {
   stabilizers?: string
   sound?: string
   media?: Media
-  mediaCredit?: { author: string; source: string; license: string; licenseUrl: string }
-  preview?: 'synthesized'
-  recording?: { file: string; source: string }
-  theme?: number
+  board?: string
 }
 
 export interface Vote { build: Build; reaction: Reaction }
@@ -48,31 +47,32 @@ export type Filters = {
   exclude: Record<FilterField, string[]>
   max: number
   soundOnly: boolean
-  catalog: boolean
 }
 
 export const MAX_BUDGET = 600
 export const defaultFilters = (): Filters => ({
   exclude: { layout: [], switchType: [], sound: [], caseMaterial: [] },
-  max: MAX_BUDGET, soundOnly: false, catalog: true,
+  max: MAX_BUDGET, soundOnly: false,
 })
 
-export function hasSound(build: Build) {
-  return Boolean(build.preview || build.recording || build.media?.type === 'video' || build.media?.type === 'embed')
+export function hasPlayableMedia(build: Build) {
+  return build.media?.type === 'video' || build.media?.type === 'embed'
 }
 
 export function matches(build: Build, filters: Filters) {
-  if (build.source === 'Catalog' && !filters.catalog) return false
   if (filters.max < MAX_BUDGET && (build.price === undefined || build.price > filters.max)) return false
-  if (filters.soundOnly && !hasSound(build)) return false
-  return FILTER_GROUPS.every(([, field]) => !filters.exclude[field].includes(build[field] ?? ''))
+  if (filters.soundOnly && !hasPlayableMedia(build)) return false
+  return FILTER_GROUPS.every(([, field]) => {
+    const traits = field === 'switchType' ? [build.switchType, ...build.switchTypes ?? []] : [build[field]]
+    return traits.every(trait => !trait || !filters.exclude[field].includes(trait))
+  })
 }
 
 export const money = (price: number) => `$${price.toLocaleString('en-US')}`
 
 export function specs(build: Build) {
   return [
-    ['Board / kit', build.source === 'Catalog' ? build.name : undefined],
+    ['Board / kit', build.board],
     ['Layout', build.layout],
     ['Case', build.caseMaterial],
     ['Mounting', build.mount],

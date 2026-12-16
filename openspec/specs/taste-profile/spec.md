@@ -10,7 +10,7 @@ Swipes SHALL persist locally. Likes and super likes SHALL be browsable in My lik
 - **THEN** their swipes, saved builds, filters, and playback choice are restored.
 
 ### Requirement: On-device learning
-The app SHALL learn weights from known features of swiped builds, including negative feedback and extra weight for super likes, and use those weights to rank complete catalog configurations.
+The app SHALL learn weights from known features of swiped builds, including negative feedback and extra weight for super likes, and use those weights to search for and rank live keyboard posts.
 
 #### Scenario: Inspect a recommendation
 - **WHEN** a user opens Suggestions after swiping
