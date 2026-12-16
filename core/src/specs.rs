@@ -182,8 +182,8 @@ pub fn extract_specs(post: &PostText) -> Specs {
     let stabilizers = stated(capture!(&text, r"(?im)^[\s>*-]*(?:stabilizers?|stabs)\s*[:=]\s*([^\n;,]{1,100})"))
         .or_else(|| capture!(&text, r"(?i)\b(PCB screw-in|screw-in|PCB clip-in|clip-in|plate-mounted|Costar)\s+(?:stabilizers?|stabs)\b").map(canonical));
     let sound = capture!(&text, r"(?i)\b(thocky|clacky|creamy|marbly|quiet)\b").map(canonical);
-    let price = capture!(&text, r"(?im)(?:^|[^\w$])(?:US)?\$\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{2})?(?:$|[^\w.,])")
-        .or_else(|| capture!(&text, r"(?im)\bprice\s*[:=]\s*(\d+)(?:\.\d{2})?\s*USD\b"))
+    let price = capture!(&text, r"(?im)^[\t >*-]*(?:(?:build|board|keyboard|total)[\t ]+)?(?:price|cost|total)[\t ]*[:=][\t ]*(?:US)?\$[\t ]*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{2})?(?:$|[^\w.,])")
+        .or_else(|| capture!(&text, r"(?im)^[\t >*-]*(?:(?:build|board|keyboard|total)[\t ]+)?(?:price|cost|total)[\t ]*[:=][\t ]*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.\d{2})?[\t ]*USD\b"))
         .and_then(|v| v.replace(',', "").parse().ok());
     Specs {
         board,
@@ -245,5 +245,19 @@ mod tests {
             ..PostText::default()
         });
         assert_eq!(specs.layout.as_deref(), Some("TKL"));
+    }
+
+    #[test]
+    fn uses_labeled_build_price_instead_of_part_prices() {
+        let post = PostText {
+            description: "Switches: $15\nKeycap price: $55\nBuild cost: $175".into(),
+            ..PostText::default()
+        };
+        assert_eq!(extract_specs(&post).price, Some(175));
+        let only_parts = PostText {
+            description: "Switches: $15\nKeycap price: $55".into(),
+            ..PostText::default()
+        };
+        assert_eq!(extract_specs(&only_parts).price, None);
     }
 }
