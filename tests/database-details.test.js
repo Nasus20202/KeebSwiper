@@ -145,7 +145,12 @@ describe('database field presentation', () => {
         title: 'Fixture — product page',
         label: 'KeyboarDB',
         url: id,
-        fields: { 'Polling rate, wired': '8,000 Hz', 'Case size (W × D)': '332 × 145 mm', Battery: 'Not listed' },
+        fields: {
+          'Polling rate, wired': '8,000 Hz',
+          'Case size (W × D)': '332 × 145 mm',
+          Battery: 'Not listed',
+          x: 'Unmapped',
+        },
       }),
     ).toEqual([
       {
@@ -156,6 +161,7 @@ describe('database field presentation', () => {
         section: 'Layout and build',
         rows: [{ key: 'Case size (W × D)', label: 'Case size (W × D)', value: '332 × 145 mm' }],
       },
+      { section: 'Other details', rows: [{ key: 'x', label: 'Additional field (x)', value: 'Unmapped' }] },
     ])
   })
 })

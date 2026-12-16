@@ -173,6 +173,11 @@ function normalized(value: string) {
     .trim()
 }
 
+function displayText(value: unknown) {
+  const text = typeof value === 'string' || typeof value === 'number' ? String(value).trim() : ''
+  return text && !/^(?:[-–—/]+|unknown|n\/?a|not listed|null)$/i.test(text) ? text : undefined
+}
+
 function formatValue(value: unknown, key: string, row: Row, format?: Format): Value | undefined {
   if (Array.isArray(value)) {
     const items = value.flatMap((entry) => formatValue(entry, key, row, format) ?? [])
@@ -183,9 +188,8 @@ function formatValue(value: unknown, key: string, row: Row, format?: Format): Va
     return rows.length ? { rows } : undefined
   }
   if (typeof value === 'boolean') return value ? 'Yes' : 'No'
-  if (typeof value !== 'string' && typeof value !== 'number') return
-  const text = String(value).trim()
-  if (!text || /^(?:[-–—/]+|unknown|n\/?a|not listed|null)$/i.test(text)) return
+  const text = displayText(value)
+  if (!text) return
   if (/^(?:true|false|yes|no)$/i.test(text)) return /^(?:true|yes)$/i.test(text) ? 'Yes' : 'No'
   if (format === 'layout') {
     return layouts.get(text.toLowerCase()) ?? (/^\d{2}$/.test(text) ? text + '%' : titleCase(text))
@@ -215,12 +219,12 @@ function detailRows(row: Row, title = '', listing = false, productPage = false) 
     if (
       key === 'price_currency' &&
       Number.isFinite(Number(row.price_amount)) &&
-      row.price_amount != null &&
+      displayText(row.price_amount) &&
       typeof value === 'string' &&
       /^[A-Z]{3}$/i.test(value)
     )
       return []
-    if (listing && ((key === 'l' && row.ls) || (key === 'st' && row.sw && row.sw !== '–'))) return []
+    if (listing && ((key === 'l' && displayText(row.ls)) || (key === 'st' && displayText(row.sw)))) return []
     const word = typeof value === 'string' ? normalized(value) : ''
     if (name && word) {
       if (/^(?:n|name)$/.test(key) && name === word) return []
@@ -230,7 +234,10 @@ function detailRows(row: Row, title = '', listing = false, productPage = false) 
     const [section, [label, format]] =
       fields.get(key) && (!compact.has(key) || listing)
         ? fields.get(key)!
-        : ([pageFields.get(key) ?? 'Other details', [productPage ? key : humanize(key)] as Field] as const)
+        : ([
+            pageFields.get(key) ?? 'Other details',
+            [productPage && pageFields.has(key) ? key : humanize(key)] as Field,
+          ] as const)
     const formatted = formatValue(value, key, row, format)
     return formatted === undefined ? [] : [{ section, row: { key, label, value: formatted } }]
   })
