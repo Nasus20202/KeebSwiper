@@ -2,6 +2,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { useEffect, useState } from 'react'
 import { Heart, Keyboard, Sparkles, Star, UserRound } from 'lucide-react'
 import type { CatalogItem } from './catalog'
+import { databaseSections, type DetailRow } from './databaseDetails'
 import {
   defaultFilters,
   FILTER_GROUPS,
@@ -10,7 +11,6 @@ import {
   SOURCES,
   specs,
   type Build,
-  type DatabaseDetails,
   type Filters,
   type Profile,
   type Reaction,
@@ -54,12 +54,12 @@ export function Empty({
   )
 }
 
-function DatabaseFields({ fields }: { fields: DatabaseDetails['fields'] }) {
+function DatabaseFields({ rows }: { rows: DetailRow[] }) {
   return (
     <dl className="parts">
-      {Object.entries(fields).map(([label, value]) => (
-        <div key={label}>
-          <dt>{label.replaceAll('_', ' ')}</dt>
+      {rows.map(({ key, label, value }) => (
+        <div key={key}>
+          <dt>{label}</dt>
           <dd>
             <DatabaseValue value={value} />
           </dd>
@@ -69,22 +69,18 @@ function DatabaseFields({ fields }: { fields: DatabaseDetails['fields'] }) {
   )
 }
 
-function DatabaseValue({ value }: { value: unknown }) {
-  if (Array.isArray(value))
-    return value.length ? (
-      <ol>
-        {value.map((item, index) => (
-          <li key={index}>
-            <DatabaseValue value={item} />
-          </li>
-        ))}
-      </ol>
-    ) : (
-      'None'
-    )
-  if (value && typeof value === 'object')
-    return Object.keys(value).length ? <DatabaseFields fields={value as DatabaseDetails['fields']} /> : 'None'
-  return value == null || value === '' ? 'Unknown' : String(value)
+function DatabaseValue({ value }: { value: DetailRow['value'] }) {
+  if (typeof value === 'string') return value
+  if ('rows' in value) return <DatabaseFields rows={value.rows} />
+  return (
+    <ol>
+      {value.items.map((item, index) => (
+        <li key={index}>
+          <DatabaseValue value={item} />
+        </li>
+      ))}
+    </ol>
+  )
 }
 
 export function Detail({
@@ -167,11 +163,16 @@ export function Detail({
         {!!databaseDetails.length && (
           <section>
             <h2 className="section-title">Database details</h2>
-            {databaseDetails.map(({ id, title, label, url, fields }) => (
-              <section className="filter-group" key={id}>
-                <h3>{title}</h3>
-                <ExternalLink href={url}>{label}</ExternalLink>
-                <DatabaseFields fields={fields} />
+            {databaseDetails.map((record) => (
+              <section className="filter-group" key={record.id}>
+                <h3>{record.title}</h3>
+                <ExternalLink href={record.url}>{record.label}</ExternalLink>
+                {databaseSections(record).map(({ section, rows }) => (
+                  <section className="database-group" key={section}>
+                    <h4>{section}</h4>
+                    <DatabaseFields rows={rows} />
+                  </section>
+                ))}
               </section>
             ))}
           </section>

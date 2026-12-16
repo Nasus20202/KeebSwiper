@@ -235,7 +235,7 @@ describe('catalog browser', () => {
     for (const build of [correlated, { ...item, source: 'Catalog' }]) {
       const detail = renderToStaticMarkup(createElement(Detail, { build, back: () => {}, autoSound: false }))
       expect(detail).toContain('Database details')
-      expect(detail).toContain('manufacturer')
+      expect(detail).toContain('Manufacturer')
       expect(detail).toContain(sample.keyboards[0].manufacturer)
       expect(detail).toContain('https://www.keylabdb.com/en/keyboards')
     }
