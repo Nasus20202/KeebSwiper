@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import type { CatalogItem } from './catalog'
-import { money, type Build } from './domain'
+import { catalogPrice, type CatalogItem } from './catalog'
+import { money, withinBudget, type Build } from './domain'
 
 const facets = [
   ['Layout', 'layout'],
@@ -18,8 +18,7 @@ export function browseCatalog(items: CatalogItem[], kind: CatalogItem['kind'], q
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
   return items.filter((item) => {
     if (item.kind !== kind) return false
-    const price = item.rawPrice ?? item.price
-    if (filters.maxPrice !== undefined && (price === undefined || price > filters.maxPrice)) return false
+    if (!withinBudget(catalogPrice(item), filters.maxPrice)) return false
     const searchable = [
       item.name,
       item.credit,

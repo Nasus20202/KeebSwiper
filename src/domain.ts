@@ -83,8 +83,12 @@ export function hasPlayableMedia(build: Pick<Build, 'media'>) {
   return build.media?.type === 'video' || build.media?.type === 'embed'
 }
 
-export function matches(build: Omit<Build, 'source'>, filters: Filters) {
-  if (filters.max < MAX_BUDGET && (build.price === undefined || build.price > filters.max)) return false
+export function withinBudget(price: number | undefined, max?: number) {
+  return max === undefined || (price !== undefined && price <= max)
+}
+
+export function matches(build: Omit<Build, 'source'>, filters: Filters, price = build.price) {
+  if (filters.max < MAX_BUDGET && !withinBudget(price, filters.max)) return false
   if (filters.soundOnly && !hasPlayableMedia(build)) return false
   return FILTER_GROUPS.every(([, field]) => {
     const traits = field === 'switchType' ? [build.switchType, ...(build.switchTypes ?? [])] : [build[field]]

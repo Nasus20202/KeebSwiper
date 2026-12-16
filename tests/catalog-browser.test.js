@@ -4,8 +4,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import * as tauri from '@tauri-apps/api/core'
 import { browseCatalog, CatalogBrowser } from '../src/CatalogBrowser'
-import { catalogEnricher, loadCatalog, parseKeyboarDB, parseKeyLabDB } from '../src/catalog'
-import { money } from '../src/domain'
+import { catalogEnricher, filterCatalog, loadCatalog, parseKeyboarDB, parseKeyLabDB } from '../src/catalog'
+import { defaultFilters, money } from '../src/domain'
 import { Detail } from '../src/Panels'
 import { rateCatalogItem, readProfile } from '../src/persistence'
 
@@ -95,6 +95,8 @@ describe('catalog browser', () => {
     expect(keylab.items[0]).toMatchObject({ price: 120, rawPrice: 120.49 })
     expect(browseCatalog([...keyboards, ...keylab.items], 'keyboard', '', { maxPrice: 120 })).toEqual([])
     expect(browseCatalog([...keyboards, ...keylab.items], 'keyboard', '', { maxPrice: 120.49 })).toHaveLength(2)
+    expect(filterCatalog([...keyboards, ...keylab.items], { ...defaultFilters(), max: 120 })).toEqual([])
+    expect(filterCatalog([...keyboards, ...keylab.items], { ...defaultFilters(), max: 120.49 })).toHaveLength(2)
     expect(money(keyboards[0].price)).toBe('$120')
   })
 

@@ -7,9 +7,11 @@ export type CatalogItem = Omit<Build, 'source'> & {
   rawPrice?: number
 }
 
+export const catalogPrice = (item: CatalogItem) => item.rawPrice ?? item.price
+
 export function filterCatalog(items: CatalogItem[], filters: Filters) {
   const catalogFilters = { ...filters, soundOnly: false }
-  return items.filter((item) => matches(item, catalogFilters))
+  return items.filter((item) => matches(item, catalogFilters, catalogPrice(item)))
 }
 
 const keyboardb = 'https://keyboardb.com/keyboards'
