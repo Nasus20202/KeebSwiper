@@ -88,6 +88,16 @@ it('excludes over-budget and filtered layouts before ranking catalog candidates'
   expect(filterCatalog(catalog, filters).map((item) => item.id)).toEqual([builds[0].id])
 })
 
+it('keeps database keyboard and switch suggestions without playable media when video previews are required', () => {
+  const filters = { ...defaultFilters(), soundOnly: true }
+  const catalog = [
+    { ...builds[0], kind: 'keyboard', media: undefined },
+    { ...builds[1], kind: 'switch', media: undefined },
+  ]
+  expect(filterCatalog(catalog, filters)).toEqual(catalog)
+  expect(catalog.some((item) => matches(item, filters))).toBe(false)
+})
+
 it('correlates keyboards and switches from public listings and sanitized KeyLabDB responses', () => {
   const payload = (kind) =>
     JSON.parse(readFileSync(new URL(`./fixtures/keylabdb-${kind}.json`, import.meta.url), 'utf8'))

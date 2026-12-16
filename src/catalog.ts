@@ -7,7 +7,8 @@ export type CatalogItem = Omit<Build, 'source'> & {
 }
 
 export function filterCatalog(items: CatalogItem[], filters: Filters) {
-  return items.filter((item) => matches(item, filters))
+  const catalogFilters = { ...filters, soundOnly: false }
+  return items.filter((item) => matches(item, catalogFilters))
 }
 
 const keyboardb = 'https://keyboardb.com/keyboards'
