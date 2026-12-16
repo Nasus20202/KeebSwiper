@@ -134,10 +134,8 @@ jobs:
           TAG: ${{ needs.build.outputs.tag }}
         run: |
           apk=KeebSwiper-universal.apk
-          if assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'); then
-            if ! grep -Fxq "$apk" <<< "$assets"; then
-              gh release upload "$TAG" "$apk" --repo "$GITHUB_REPOSITORY"
-            fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null; then
+            gh release upload "$TAG" "$apk" --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$TAG" "$apk" --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" --title "KeebSwiper $TAG" --generate-notes
