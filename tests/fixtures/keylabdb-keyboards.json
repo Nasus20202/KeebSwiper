@@ -1,0 +1,16 @@
+{
+  "keyboards": [
+    {
+      "id": "29eb0e03-b5a4-49b1-bf71-e917c43fbd1a",
+      "name": "Class60 V2",
+      "manufacturer": "KBDfans",
+      "model": "Class60 V2",
+      "layout": "SixtyPercent",
+      "mount_type": "Top",
+      "case_material": "Aluminum",
+      "plate_material": "Aluminum",
+      "keycap_material": null
+    }
+  ],
+  "pagination": { "page": 1, "limit": 20, "total": 1494, "totalPages": 75, "hasNext": true }
+}

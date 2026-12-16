@@ -4,6 +4,7 @@ import * as tauri from '@tauri-apps/api/core'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Deck } from '../src/Deck'
+import { catalogEnricher, discoveryNames, parseKeyboarDB, parseKeyLabDB } from '../src/catalog'
 import { defaultFilters, matches } from '../src/domain'
 import { initSync } from '../src/engine/generated/keeb_engine.js'
 import { learn } from '../src/engine/model'
@@ -49,6 +50,41 @@ const post = (id, data = {}) => ({
   title: 'Keyboard',
   permalink: '/r/CustomKeyboards/comments/' + id + '/',
   ...data,
+})
+
+it('correlates keyboards and switches from public listings and sanitized KeyLabDB responses', () => {
+  const payload = (kind) =>
+    JSON.parse(readFileSync(new URL(`./fixtures/keylabdb-${kind}.json`, import.meta.url), 'utf8'))
+  const keyboards = parseKeyLabDB(payload('keyboards'), 'keyboards', 1)
+  const switches = parseKeyLabDB(payload('switches'), 'switches', 1)
+  const keyboardb = parseKeyboarDB(
+    '<script type="application/json" id="kb-data">[{"id":"keychron-q1-he","n":"Keychron Q1 HE","ls":"75%","cm":"aluminium","p":239.99}]</script>',
+  )
+  expect(keyboards.next).toBe(2)
+  const catalog = [...keyboards.items, ...switches.items, ...keyboardb]
+  const enrich = catalogEnricher(catalog)
+  const result = enrich({
+    ...builds[0],
+    name: 'KBDfans Class60 V2 sound test',
+    switches: 'Wingtree Nezuko Light (Tactile)',
+  })
+  expect(result).toMatchObject({
+    board: 'Class60 V2',
+    layout: '75%',
+    mount: 'Top',
+    switchForce: '38 gf',
+    switchTravel: '4 mm',
+    databaseLinks: [
+      { label: 'KeyLabDB', url: 'https://www.keylabdb.com/en/keyboards' },
+      { label: 'KeyLabDB', url: 'https://www.keylabdb.com/en/switches' },
+    ],
+  })
+  expect(enrich({ ...builds[0], board: 'Keychron Q1', name: 'Keychron Q1 HE' }).caseMaterial).toBeUndefined()
+  expect(enrich({ ...builds[0], name: 'Comparing Keychron Q1 HE with Class60 V2' }).board).toBeUndefined()
+  expect(discoveryNames(catalog, [{ id: keyboardb[0].id, score: 0.7, reasons: ['Layout · 75%'] }], () => 0)).toEqual([
+    'Keychron Q1 HE',
+    'Class60 V2',
+  ])
 })
 
 it.each([true, false])('renders YouTube playback for isTauri=%s', (native) => {

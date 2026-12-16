@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { Heart, Keyboard, Layers2, SlidersHorizontal, Sparkles, UserRound } from 'lucide-react'
+import { catalogEnricher, discoveryNames, loadCatalog, type CatalogItem } from './catalog'
 import { Actions, Deck } from './Deck'
 import { matches, type Build, type Filters, type Profile, type Reaction } from './domain'
 import { learn, loadEngine } from './engine/model'
@@ -47,6 +48,8 @@ function App() {
   const [progress, setProgress] = useState(0)
   const [feed, setFeed] = useState<Feed>({ builds: [], notes: {} })
   const [searchFeed, setSearchFeed] = useState<Feed>({ builds: [], notes: {} })
+  const [catalog, setCatalog] = useState<CatalogItem[]>([])
+  const [discovered, setDiscovered] = useState<Build[]>([])
   const [manualQuery, setManualQuery] = useState('')
   const [searchLoading, setSearchLoading] = useState(false)
   const [paging, setPaging] = useState(false)
@@ -73,6 +76,35 @@ function App() {
   }
 
   const sourceSettings = profile.sources
+  useEffect(() => {
+    let active = true
+    void loadCatalog().then((items) => {
+      if (active) setCatalog(items)
+    })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const enrich = useMemo(() => catalogEnricher(catalog), [catalog])
+  useEffect(() => {
+    setDiscovered([])
+    if (!catalog.length) return
+    const controller = new AbortController()
+    void loadEngine()
+      .then(() => {
+        if (controller.signal.aborted) return []
+        const history = currentProfile.current.votes.map((vote) => ({ ...vote, build: enrich(vote.build) }))
+        const names = discoveryNames(catalog, learn(history, catalog).recommendations)
+        return Promise.all(names.map((name) => fetchFeed(sourceSettings, controller.signal, name)))
+      })
+      .then((pages) => {
+        if (!controller.signal.aborted) setDiscovered(mixBuilds(...pages.map((page) => page.builds)))
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [catalog, enrich, sourceSettings, refresh])
+
   useEffect(() => {
     const controller = new AbortController()
     setLoading(true)
@@ -125,10 +157,10 @@ function App() {
 
   const available = useMemo(
     () =>
-      mixBuilds(searchFeed.builds, feed.builds).filter(
-        (build) => sourceIncludesBuild(sourceSettings, build) && matches(build, filters),
-      ),
-    [searchFeed, feed, sourceSettings, filters],
+      mixBuilds(searchFeed.builds, discovered, feed.builds)
+        .map(enrich)
+        .filter((build) => sourceIncludesBuild(sourceSettings, build) && matches(build, filters)),
+    [searchFeed, discovered, feed, enrich, sourceSettings, filters],
   )
   const manualResults = manualQuery
     ? available.filter((build) => searchFeed.builds.some((result) => result.id === build.id))
@@ -137,7 +169,13 @@ function App() {
     let canceled = false
     void loadEngine()
       .then(() => {
-        if (!canceled) setModel(learn(votes, available))
+        if (!canceled)
+          setModel(
+            learn(
+              votes.map((vote) => ({ ...vote, build: enrich(vote.build) })),
+              [...available, ...catalog],
+            ),
+          )
       })
       .catch(() => {
         if (!canceled) setModelError(true)
@@ -145,7 +183,7 @@ function App() {
     return () => {
       canceled = true
     }
-  }, [votes, available])
+  }, [votes, available, catalog, enrich])
 
   useLayoutEffect(() => {
     const page = main.current
@@ -168,7 +206,7 @@ function App() {
 
   const history = new Set(votes.map((vote) => vote.build.id))
   const deck = available.filter((build) => !history.has(build.id))
-  const savedCard = profile.deck.active
+  const savedCard = profile.deck.active && enrich(profile.deck.active)
   const canRestore =
     savedCard &&
     sourceIncludesBuild(sourceSettings, savedCard) &&
@@ -179,7 +217,7 @@ function App() {
     (canRestore ? savedCard : undefined) ??
     deck.find((build) => !profile.deck.seen.includes(build.id)) ??
     deck[0]
-  const liveCount = feed.builds.length + searchFeed.builds.length
+  const liveCount = feed.builds.length + searchFeed.builds.length + discovered.length
   const sourceNotes = Object.values({ ...feed.notes, ...searchFeed.notes })
   const deckStatus = modelError
     ? 'The on-device engine could not start. Reload the app to try again.'
@@ -329,7 +367,7 @@ function App() {
       )}
       <main ref={main} className={isDeck ? 'deck-main' : undefined}>
         {detail ? (
-          <Detail build={detail} back={() => showDetails()} autoSound={profile.autoSound} />
+          <Detail build={enrich(detail)} back={() => showDetails()} autoSound={profile.autoSound} />
         ) : tab === 'Swipe' ? (
           <Deck
             build={current}
@@ -355,6 +393,7 @@ function App() {
             modelError={modelError}
             votedIds={history}
             available={manualResults ?? available}
+            catalog={catalog}
             saved={profile.saved}
             open={showDetails}
             query={manualQuery}

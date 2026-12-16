@@ -7,7 +7,7 @@ export function loadEngine() {
   return (initializing ??= init())
 }
 
-export function learn(votes: Vote[], builds: Build[]): Profile {
+export function learn(votes: Vote[], builds: Omit<Build, 'source'>[]): Profile {
   return recommend(votes, builds) as Profile
 }
 

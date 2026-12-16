@@ -117,6 +117,7 @@ export function parseRedditPosts(response: unknown, subreddit: string): Build[] 
         credit: 'r/' + (post.subreddit || subreddit),
         url: 'https://www.reddit.com' + post.permalink,
         blurb: post.selftext?.slice(0, 1500),
+        flair: post.link_flair_text?.slice(0, 200),
         media,
         ...extractSpecs({ title: post.title, flair: post.link_flair_text, selftext: post.selftext }),
       },
