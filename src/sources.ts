@@ -846,9 +846,40 @@ export function manualSearchResults(eligible: Build[], results: Build[]) {
   return eligible.filter((build) => ids.has(build.id))
 }
 
-export function pagingTarget(deckCount: number, manualResultCount: number | undefined, base: Feed, search: Feed) {
-  if (search.more && (deckCount <= 1 || manualResultCount === 0)) return 'search'
-  if (base.more && deckCount <= 1) return 'base'
+export function catalogDiscoveryFeed(feeds: Feed[]): Feed {
+  const continuations = feeds.flatMap((feed) => (feed.more ? [feed.more] : []))
+  return {
+    builds: mixBuilds(...feeds.map((feed) => feed.builds)),
+    notes: {},
+    more: continuations.length
+      ? async () => {
+          const results = await Promise.allSettled(continuations.map((next) => next()))
+          return catalogDiscoveryFeed(
+            results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : [])),
+          )
+        }
+      : undefined,
+  }
+}
+
+const pagingTargets = ['search', 'base', 'catalog'] as const
+export type PagingTarget = (typeof pagingTargets)[number]
+
+export function pagingTarget(
+  deckCount: number,
+  manualResultCount: number | undefined,
+  base: Feed,
+  search: Feed,
+  catalog?: Feed,
+  lastTarget?: PagingTarget,
+) {
+  if (deckCount > 1) return search.more && manualResultCount === 0 ? 'search' : undefined
+  const continuations = { search: search.more, base: base.more, catalog: catalog?.more }
+  const lastIndex = lastTarget ? pagingTargets.indexOf(lastTarget) : -1
+  for (let offset = 1; offset <= pagingTargets.length; offset++) {
+    const target = pagingTargets[(lastIndex + offset) % pagingTargets.length]
+    if (continuations[target]) return target
+  }
 }
 
 export function learnedQuery(affinities: Affinity[] = []) {

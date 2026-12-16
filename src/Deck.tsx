@@ -39,6 +39,7 @@ export function Deck({
   search,
   loading,
   status,
+  noConcreteKeyboards,
 }: {
   build?: Build
   total: number
@@ -52,8 +53,9 @@ export function Deck({
   search: () => void
   loading: boolean
   status?: string | string[]
+  noConcreteKeyboards?: boolean
 }) {
-  const drag = useRef<{ x: number; y: number; pointerId: number }>(undefined)
+  const drag = useRef<{ x: number; y: number; pointerId: number; lowerHalf: boolean }>(undefined)
   const wheel = useRef({ at: 0, delta: 0, triggered: false })
   const card = useRef<HTMLElement>(null)
 
@@ -81,7 +83,9 @@ export function Deck({
   function start(event: PointerEvent<HTMLElement>) {
     if (event.button !== 0 || !event.isPrimary || (event.target as Element).closest('button, a, input, label, iframe'))
       return
-    drag.current = { x: event.clientX, y: event.clientY, pointerId: event.pointerId }
+    const { top, height } = event.currentTarget.getBoundingClientRect()
+    const lowerHalf = event.clientY >= top + height / 2
+    drag.current = { x: event.clientX, y: event.clientY, pointerId: event.pointerId, lowerHalf }
     event.currentTarget.setPointerCapture(event.pointerId)
   }
 
@@ -92,7 +96,9 @@ export function Deck({
     const dy = event.clientY - point.y
     const [x, y] = [dx * 0.27, dy * 0.14]
     card.current.style.transform = `translate(${x}px, ${y}px) rotate(${dx * 0.025}deg)`
-    card.current.dataset.gesture = swipeGesture(dx, dy)
+    const action = swipeGesture(dx, dy, point.lowerHalf)
+    if (action) card.current.dataset.gesture = action
+    else delete card.current.dataset.gesture
   }
 
   function end(event: PointerEvent<HTMLElement>, canceled = false) {
@@ -103,7 +109,7 @@ export function Deck({
       card.current.style.transform = ''
       delete card.current.dataset.gesture
     }
-    const action = !canceled && swipeGesture(event.clientX - point.x, event.clientY - point.y)
+    const action = !canceled && swipeGesture(event.clientX - point.x, event.clientY - point.y, point.lowerHalf)
     if (action) gesture(action)
   }
 
@@ -126,11 +132,22 @@ export function Deck({
     return (
       <div className="panel deck-empty">
         <Empty
-          title={loading ? 'Loading keyboards…' : status ? 'No cards could be loaded' : "You're all caught up"}
+          title={
+            loading
+              ? 'Loading keyboards…'
+              : status
+                ? 'No cards could be loaded'
+                : noConcreteKeyboards
+                  ? 'No named keyboards found'
+                  : "You're all caught up"
+          }
           note={
             loading
               ? 'Looking for keyboards on your enabled sources.'
-              : status || 'Widen your filters, refresh your sources, or undo your last swipe.'
+              : status ||
+                (noConcreteKeyboards
+                  ? 'Swipe only shows posts and videos that name a specific keyboard. Refresh or search for a model.'
+                  : 'Widen your filters, refresh your sources, or undo your last swipe.')
           }
         >
           <div className="button-row">

@@ -25,11 +25,13 @@ import {
 } from './persistence'
 import { discoveryRelevance, relevantBuilds, relevantCard } from './relevance'
 import {
+  catalogDiscoveryFeed,
   fetchFeed,
   learnedQuery,
   manualSearchResults,
   mixBuilds,
   pagingTarget,
+  type PagingTarget,
   sourceIncludesBuild,
   type Feed,
   type SourcesConfig,
@@ -58,11 +60,12 @@ function App() {
   const [searchFeed, setSearchFeed] = useState<Feed>({ builds: [], notes: {} })
   const [catalog, setCatalog] = useState<CatalogItem[]>([])
   const [catalogLoading, setCatalogLoading] = useState(true)
-  const [discovered, setDiscovered] = useState<Build[]>([])
+  const [discovered, setDiscovered] = useState<Feed>({ builds: [], notes: {} })
+  const [discovering, setDiscovering] = useState(false)
   const [manualQuery, setManualQuery] = useState('')
   const [searchLoading, setSearchLoading] = useState(false)
   const [paging, setPaging] = useState(false)
-  const [pages, setPages] = useState(0)
+  const [pagination, setPagination] = useState<{ count: number; lastTarget?: PagingTarget }>({ count: 0 })
   const [loading, setLoading] = useState(true)
   const [refresh, setRefresh] = useState(0)
   const [model, setModel] = useState<Profile>()
@@ -102,7 +105,8 @@ function App() {
 
   const enrich = useMemo(() => catalogEnricher(catalog), [catalog])
   useEffect(() => {
-    setDiscovered([])
+    setDiscovered({ builds: [], notes: {} })
+    setDiscovering(catalog.length > 0)
     if (!catalog.length) return
     const controller = new AbortController()
     void loadEngine()
@@ -113,9 +117,12 @@ function App() {
         return Promise.all(names.map((name) => fetchFeed(sourceSettings, controller.signal, name)))
       })
       .then((pages) => {
-        if (!controller.signal.aborted) setDiscovered(mixBuilds(...pages.map((page) => page.builds)))
+        if (!controller.signal.aborted) setDiscovered(catalogDiscoveryFeed(pages))
       })
       .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) setDiscovering(false)
+      })
     return () => controller.abort()
   }, [catalog, enrich, sourceSettings, refresh])
 
@@ -171,7 +178,7 @@ function App() {
   }, [sourceSettings, query, manualQuery, refresh])
 
   const liveBuilds = useMemo(
-    () => mixBuilds(searchFeed.builds, discovered, feed.builds).map(enrich),
+    () => mixBuilds(searchFeed.builds, discovered.builds, feed.builds).map(enrich),
     [searchFeed, discovered, feed, enrich],
   )
   const eligible = useMemo(
@@ -263,7 +270,8 @@ function App() {
     savedCard ??
     deck.find((build) => !profile.deck.seen.includes(build.id)) ??
     deck[0]
-  const liveCount = feed.builds.length + searchFeed.builds.length + discovered.length
+  const liveCount = liveBuilds.length
+  const noConcreteKeyboards = !current && liveCount > 0 && !liveBuilds.some(relevance)
   const sourceNotes = Object.values({ ...feed.notes, ...searchFeed.notes })
   const deckStatus = modelError
     ? 'The on-device engine could not start. Reload the app to try again.'
@@ -285,15 +293,22 @@ function App() {
   }, [current, activeCardId, catalogLoading])
 
   useEffect(() => {
-    setPages(0)
+    setPagination({ count: 0 })
   }, [sourceSettings, refresh, query])
-  const target = pagingTarget(deck.length, manualResults?.length, feed, searchFeed)
-  const nextPage = target === 'search' ? searchFeed.more : target === 'base' ? feed.more : undefined
+  const target = pagingTarget(deck.length, manualResults?.length, feed, searchFeed, discovered, pagination.lastTarget)
+  const nextPage =
+    target === 'search'
+      ? searchFeed.more
+      : target === 'catalog'
+        ? discovered.more
+        : target === 'base'
+          ? feed.more
+          : undefined
   useEffect(() => {
-    if (!nextPage || pages >= 4 || loading || searchLoading) return
+    if (!nextPage || pagination.count >= 4 || loading || searchLoading) return
     let stale = false
     setPaging(true)
-    const applyPage = target === 'search' ? setSearchFeed : setFeed
+    const applyPage = target === 'search' ? setSearchFeed : target === 'catalog' ? setDiscovered : setFeed
     void nextPage()
       .then((next) => {
         if (stale) return
@@ -307,7 +322,7 @@ function App() {
               }
             : previous,
         )
-        setPages((count) => count + 1)
+        setPagination(({ count }) => ({ count: count + 1, lastTarget: target }))
       })
       .finally(() => {
         if (!stale) setPaging(false)
@@ -316,7 +331,7 @@ function App() {
       stale = true
       setPaging(false)
     }
-  }, [nextPage, target, loading, searchLoading, pages])
+  }, [nextPage, target, loading, searchLoading, pagination.count])
 
   useLayoutEffect(() => {
     const element = main.current
@@ -455,8 +470,9 @@ function App() {
             sources={() => select('Profile')}
             refresh={() => setRefresh((value) => value + 1)}
             search={() => select('Suggestions')}
-            loading={loading || searchLoading || paging}
+            loading={loading || searchLoading || discovering || paging}
             status={deckStatus}
+            noConcreteKeyboards={noConcreteKeyboards}
           />
         ) : tab === 'Filters' ? (
           <FilterPanel filters={filters} apply={apply} />
