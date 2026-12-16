@@ -165,8 +165,12 @@ function cached(key: string, refresh: (last?: Cache) => Promise<Omit<Cache, 'exp
   const storageKey = 'keebswiper.catalog.v3.' + key
   let last: Cache | undefined
   try {
-    const stored = JSON.parse(localStorage.getItem(storageKey) || 'null')
-    if (Array.isArray(stored?.items)) last = { ...stored, items: normalizeCachedPrices(stored.items) }
+    for (const version of [3, 2, 1]) {
+      const stored = JSON.parse(localStorage.getItem('keebswiper.catalog.v' + version + '.' + key) || 'null')
+      if (!Array.isArray(stored?.items)) continue
+      last = { ...stored, items: normalizeCachedPrices(stored.items), expires: version === 3 ? stored.expires : 0 }
+      break
+    }
   } catch {
     // Private storage can be unavailable.
   }

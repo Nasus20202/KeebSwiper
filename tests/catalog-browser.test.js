@@ -1,12 +1,15 @@
 import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import * as tauri from '@tauri-apps/api/core'
 import { browseCatalog, CatalogBrowser } from '../src/CatalogBrowser'
-import { catalogEnricher, parseKeyboarDB, parseKeyLabDB } from '../src/catalog'
+import { catalogEnricher, loadCatalog, parseKeyboarDB, parseKeyLabDB } from '../src/catalog'
 import { money } from '../src/domain'
 import { Detail } from '../src/Panels'
 import { rateCatalogItem, readProfile } from '../src/persistence'
+
+vi.mock('@tauri-apps/api/core', { spy: true })
 
 const board = {
   id: 'keyboardb:fixture',
@@ -102,6 +105,35 @@ describe('catalog browser', () => {
     expect(profile.votes[0].build.price).toBe(121)
     expect(profile.saved[0].price).toBe(121)
     expect(profile.deck.active.price).toBe(121)
+  })
+
+  it('retains old catalog entries and resumes the saved KeyLabDB page', async () => {
+    const key = 'keebswiper.catalog.v2.keylabdb-keyboards'
+    const cache = new Map([
+      [key, JSON.stringify({ items: [{ ...board, price: 120.49 }], next: 5, expires: Date.now() + 60_000 })],
+    ])
+    vi.stubGlobal('localStorage', {
+      getItem: (key) => cache.get(key) ?? null,
+      setItem: (key, value) => cache.set(key, value),
+    })
+    const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
+    const invoke = vi.spyOn(tauri, 'invoke').mockImplementation(async (_, { url }) => {
+      if (!url.includes('/api/keyboards')) throw new Error('offline')
+      return JSON.stringify({ keyboards: [{ id: 'next-board', name: 'Next board' }], pagination: { totalPages: 8 } })
+    })
+    try {
+      const catalog = await loadCatalog()
+      expect(invoke).toHaveBeenCalledWith('source_request', {
+        url: 'https://www.keylabdb.com/api/keyboards?page=5&limit=20&sortBy=created_at&sortOrder=desc',
+      })
+      expect(catalog).toMatchObject([{ id: board.id, price: 120, rawPrice: 120.49 }, { name: 'Next board' }])
+      const migrated = JSON.parse(cache.get(key.replace('.v2.', '.v3.')))
+      expect(migrated).toMatchObject({ items: catalog, next: 6 })
+    } finally {
+      native.mockRestore()
+      invoke.mockRestore()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('stores one updatable preference vote without changing the swipe deck', () => {
