@@ -47,6 +47,7 @@ it('offers removal for saved builds that are no longer suggestions', () => {
   const html = renderToStaticMarkup(
     createElement(Suggestions, {
       model: { recommendations: [], affinities: [] },
+      votedIds: new Set(),
       available: [],
       saved: [builds[0]],
       searchNotes: {},
@@ -57,7 +58,7 @@ it('offers removal for saved builds that are no longer suggestions', () => {
 
 it('places the labeled search input and submit button in the same row', () => {
   const html = renderToStaticMarkup(
-    createElement(Suggestions, { available: [], saved: [], query: 'keyboard', searchNotes: {} }),
+    createElement(Suggestions, { votedIds: new Set(), available: [], saved: [], query: 'keyboard', searchNotes: {} }),
   )
   expect(html).toContain('<label for="keyboard-search">Search for keyboards</label>')
   expect(html).toMatch(
@@ -82,6 +83,7 @@ it.each([
     const html = renderToStaticMarkup(
       createElement(Suggestions, {
         model: { recommendations: [], affinities: [] },
+        votedIds: new Set(),
         available: feed.builds,
         saved: [],
         query,
@@ -450,4 +452,28 @@ it('runs the actual Rust/WASM model and returns a personalized live ranking', ()
   expect(updated.recommendations[0]).toMatchObject({ id: builds[0].id })
   expect(updated.recommendations[0].score).toBeGreaterThan(neutral.recommendations[0].score)
   expect(updated.affinities.some((item) => item.feature === 'Sound · Thocky')).toBe(true)
+})
+
+it('ranks only unvoted personalized suggestions while preserving explicit search results', () => {
+  const votes = [
+    { build: builds[0], reaction: 'like' },
+    { build: builds[1], reaction: 'superLike' },
+    { build: builds[2], reaction: 'reject' },
+  ]
+  const available = [
+    ...builds.map((build) => ({ ...build, name: 'Updated ' + build.name })),
+    { id: 'neutral', name: 'Unvoted neutral' },
+    { id: 'similar', name: 'Unvoted 65%', layout: '65%', sound: 'Clacky' },
+  ]
+  const props = {
+    model: learn(votes, available),
+    votedIds: new Set(votes.map(({ build }) => build.id)),
+    available,
+    saved: [],
+    searchNotes: {},
+  }
+  const render = (query) => renderToStaticMarkup(createElement(Suggestions, { ...props, query }))
+  const personalized = render('')
+  expect(personalized.match(/<h2>[^<]+<\/h2>/g)).toEqual(['<h2>Unvoted 65%</h2>', '<h2>Unvoted neutral</h2>'])
+  expect(render('keyboard')).toContain('<h2>Updated 65% board</h2>')
 })

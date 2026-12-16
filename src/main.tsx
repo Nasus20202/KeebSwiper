@@ -353,7 +353,7 @@ function App() {
           <Suggestions
             model={model}
             modelError={modelError}
-            voted={votes.length > 0}
+            votedIds={history}
             available={manualResults ?? available}
             saved={profile.saved}
             open={showDetails}
