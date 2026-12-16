@@ -1,4 +1,21 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>Nasus20202/renovate"]
+  "extends": ["github>Nasus20202/renovate"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/release\\.yml$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>github-runners) depName=(?<depName>\\w+)\\s+runner: \\w+-(?<currentValue>[\\d.]+)"
+      ],
+      "versioningTemplate": "docker"
+    }
+  ],
+  "packageRules": [
+    {
+      "matchManagers": ["github-actions"],
+      "matchDatasources": ["java-version"],
+      "allowedVersions": "/^17\\./"
+    }
+  ]
 }

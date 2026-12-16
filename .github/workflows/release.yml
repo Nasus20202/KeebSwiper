@@ -1,0 +1,200 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    name: Build ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android
+            # renovate: datasource=github-runners depName=ubuntu
+            runner: ubuntu-26.04
+          - platform: linux
+            # renovate: datasource=github-runners depName=ubuntu
+            runner: ubuntu-26.04
+          - platform: windows
+            # renovate: datasource=github-runners depName=windows
+            runner: windows-2025
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # renovate: datasource=node-version depName=node
+          node-version: 26.15.0
+          cache: npm
+      - run: npm ci
+      - name: Install Linux packaging dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libfuse2t64 patchelf rpm
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: matrix.platform == 'android'
+        with:
+          distribution: temurin
+          # renovate: datasource=java-version depName=java-temurin-jdk
+          java-version: '17.0.21'
+      - name: Set up Android SDK and NDK
+        if: matrix.platform == 'android'
+        id: android
+        run: |
+          rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+          npm run tauri -- android init --ci --skip-targets-install
+
+          compile_sdk=$(sed -nE 's/^[[:space:]]*compileSdk = ([0-9]+)[[:space:]]*$/\1/p' src-tauri/gen/android/app/build.gradle.kts)
+          [[ "$compile_sdk" =~ ^[0-9]+$ ]] || { echo "::error::Could not determine the Tauri Android compile SDK."; exit 1; }
+          if [[ ! -d "$ANDROID_HOME/platforms/android-$compile_sdk" && ! -d "$ANDROID_HOME/platforms/android-$compile_sdk.0" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-$compile_sdk.0"
+          fi
+          latest_stable() {
+            find "$ANDROID_HOME/$1" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' |
+              awk '/^[0-9]+\.[0-9]+\.[0-9]+$/' | sort -V | tail -n 1
+          }
+          ndk=$(latest_stable ndk)
+          build_tools=$(latest_stable build-tools)
+          [[ -n "$ndk" && -n "$build_tools" ]] || { echo "::error::The runner needs stable Android NDK and Build Tools installations."; exit 1; }
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+          echo "ANDROID_BUILD_TOOLS=$build_tools" >> "$GITHUB_ENV"
+          echo "versions=$compile_sdk-$ndk-$build_tools" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            ${{ runner.temp }}/wasm-bindgen
+          key: cargo-${{ matrix.runner }}-${{ runner.arch }}-${{ matrix.platform }}-${{ steps.android.outputs.versions }}-${{ hashFiles('Cargo.lock', 'package-lock.json', 'rust-toolchain.toml') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.platform == 'android'
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ matrix.runner }}-${{ runner.arch }}-${{ steps.android.outputs.versions }}-${{ hashFiles('src-tauri/gen/android/**/*.gradle.kts', 'src-tauri/gen/android/gradle/wrapper/gradle-wrapper.properties') }}
+      - name: Install the locked wasm-bindgen CLI
+        run: node scripts/install-wasm-bindgen.mjs
+      - name: Build universal Android APK
+        if: matrix.platform == 'android'
+        run: npm run tauri -- android build --apk --ci
+      - name: Sign and verify APK
+        if: matrix.platform == 'android'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -z "$ANDROID_KEYSTORE_BASE64" || -z "$ANDROID_KEYSTORE_PASSWORD" || -z "$ANDROID_KEY_ALIAS" || -z "$ANDROID_KEY_PASSWORD" ]]; then
+            echo "::error::All four Android signing secrets are required to publish a release."
+            exit 1
+          fi
+          shopt -s nullglob globstar
+          apks=(src-tauri/gen/android/app/build/outputs/apk/**/*.apk)
+          if [[ ${#apks[@]} != 1 ]]; then
+            echo "::error::Expected exactly one universal APK."
+            exit 1
+          fi
+          zip_entries=$(unzip -Z1 "${apks[0]}")
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            if ! grep -Fxq "lib/$abi/libkeebswiper_lib.so" <<< "$zip_entries"; then
+              echo "::error::APK is missing the native library for $abi."
+              exit 1
+            fi
+          done
+
+          signing_dir=$(mktemp -d)
+          trap 'rm -rf "$signing_dir"' EXIT
+          keystore="$signing_dir/keystore"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+
+          tools="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
+          mkdir -p release-assets
+          "$tools/zipalign" -P 16 -f 4 "${apks[0]}" "$signing_dir/aligned.apk"
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --out release-assets/KeebSwiper-universal.apk "$signing_dir/aligned.apk"
+          "$tools/apksigner" verify --verbose release-assets/KeebSwiper-universal.apk
+      - name: Build desktop installers
+        if: matrix.platform != 'android'
+        env:
+          BUNDLES: ${{ matrix.platform == 'linux' && 'appimage deb rpm' || 'msi nsis' }}
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          read -ra bundles <<< "$BUNDLES"
+          npm run tauri -- build --ci --bundles "${bundles[@]}"
+          mkdir -p release-assets
+          shopt -s nullglob
+          for bundle in "${bundles[@]}"; do
+            case "$bundle" in
+              appimage) extension=AppImage ;;
+              nsis) extension=exe ;;
+              *) extension="$bundle" ;;
+            esac
+            files=(target/release/bundle/"$bundle"/*."$extension")
+            if [[ ${#files[@]} != 1 ]]; then
+              echo "::error::Expected one $bundle installer."
+              exit 1
+            fi
+            cp "${files[0]}" release-assets/
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ matrix.platform }}
+          path: release-assets/
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  publish:
+    needs: build
+    # renovate: datasource=github-runners depName=ubuntu
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+      - name: Publish release with all installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -er .version src-tauri/tauri.conf.json)
+          tag="v$version-${GITHUB_SHA:0:7}-$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
+          shopt -s nullglob
+          assets=()
+          for extension in apk AppImage deb rpm msi exe; do
+            files=(release-assets/*."$extension")
+            if [[ ${#files[@]} != 1 ]]; then
+              echo "::error::Expected one .$extension release asset."
+              exit 1
+            fi
+            assets+=("${files[0]}")
+          done
+          gh release create "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "KeebSwiper $tag" --generate-notes

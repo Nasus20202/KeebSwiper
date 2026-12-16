@@ -11,7 +11,7 @@ Download the `keebswiper-web` artifact from this repository's [CI workflow](http
 Install Node.js 26.15.0 LTS with npm and Rustup. Rustup uses the pinned Rust toolchain and components from `rust-toolchain.toml`.
 
 ```sh
-cargo install wasm-bindgen-cli --locked --version 0.2.130
+node scripts/install-wasm-bindgen.mjs
 npm ci
 npm run dev       # http://localhost:1420
 npm run build     # static site in dist/
@@ -22,18 +22,24 @@ npm run preview   # serve dist/ at http://localhost:4173
 
 Install the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS, including WebKitGTK 4.1 on Linux. Run `npm run tauri -- dev` to develop, or `npm run tauri -- build` to package KeebSwiper.
 
-### Android
+### Installers and release signing
 
-Download `KeebSwiper-universal.apk` from [GitHub Releases](https://github.com/Nasus20202/KeebSwiper/releases). Open it on your Android device to install it; Android may ask you to allow installs from your browser or file manager.
+Download the installer for your device from [GitHub Releases](https://github.com/Nasus20202/KeebSwiper/releases):
 
-The Android release workflow runs on pushes to `main` and can also be started manually on `main`. It publishes the signed APK under `v<version>-<shortsha>`. For builds that can update an existing installation, configure these four repository Actions secrets:
+- **Android:** Open `KeebSwiper-universal.apk` on your device. Android may ask you to allow installs from your browser or file manager.
+- **Linux (x86-64):** Use the AppImage, `.deb` for Debian/Ubuntu, or `.rpm` for RPM-based distributions.
+- **Windows (x86-64):** Use the `.msi` or NSIS setup `.exe`.
+
+The release workflow runs on pushes to `main` and can also be started manually on `main`. Each successful run publishes all installers together under `v<version>-<shortsha>-<run-id>.<attempt>`; reruns never replace an existing release. CI requires all four repository Actions secrets to sign the Android APK:
 
 - `ANDROID_KEYSTORE_BASE64`: the release keystore file, base64-encoded.
 - `ANDROID_KEYSTORE_PASSWORD`: the keystore password.
 - `ANDROID_KEY_ALIAS`: the alias of the signing key in the keystore.
 - `ANDROID_KEY_PASSWORD`: the signing key password.
 
-If all four are unset, CI generates a new debug signing key for each build. Those APKs are still installable, but you may have to uninstall the previous version first, which clears its local profile. Keep the release keystore backed up and use the same key across releases.
+If any secret is missing, CI does not publish the release. Keep the release keystore backed up and use the same key across releases so Android can update existing installations.
+
+### Android development
 
 The Android Studio project is generated locally under `src-tauri/gen/android`; it is not checked in. Install JDK 17, the Android SDK (Platform 37.0), and an Android NDK, then set `JAVA_HOME`, `ANDROID_HOME`, and `NDK_HOME` as described in the [Tauri Android setup](https://v2.tauri.app/start/prerequisites/#android).
 
