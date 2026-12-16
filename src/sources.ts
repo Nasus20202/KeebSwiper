@@ -157,7 +157,10 @@ export function parseRedditFeed(xml: string, subreddit: string): Build[] {
     const match = new URL(url).pathname.match(/^\/r\/(\w+)\/comments\/(\w+)(?:\/|$)/)
     if (!match) return []
     const html = child('content')?.textContent || child('description')?.textContent || ''
-    const body = html.replace(/<[^>]*>/g, ' ').trim()
+    const body = html
+      .replace(/<br\b[^>]*>|<\/(?:p|li)\s*>/gi, '\n')
+      .replace(/<[^>]*>/g, ' ')
+      .trim()
     return [
       {
         id: 'reddit:' + match[2],

@@ -685,6 +685,11 @@ describe('configured sources', () => {
         `old.reddit.com/r/CustomKeyboards/${query ? 'search' : 'hot'}.json (HTTP 302)`,
       )
       expect(feed.redditAttempts).toContain(attempted[2].host + attempted[2].pathname + ' (HTTP 200)')
+      expect(feed.builds.find(({ id }) => id === 'reddit:fixturevideo')).toMatchObject({
+        board: 'Keychron Q1 HE',
+        keycaps: 'GMK Dots',
+        switches: 'Oil King',
+      })
     } finally {
       vi.unstubAllGlobals()
       invoke.mockRestore()
