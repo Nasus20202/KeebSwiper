@@ -7,7 +7,7 @@ import { learn, loadEngine } from './engine/model'
 import type { Gesture } from './gestures'
 import { Detail, FilterPanel, Likes, ProfilePanel, Suggestions } from './Panels'
 import { addVote, readProfile, updateProfile, type ProfileChange } from './persistence'
-import { fetchFeed, learnedQuery, mixBuilds, type Feed, type SourcesConfig } from './sources'
+import { fetchFeed, learnedQuery, mixBuilds, pagingTarget, type Feed, type SourcesConfig } from './sources'
 import './styles.css'
 
 const tabs = [
@@ -90,6 +90,7 @@ function App() {
 
   const available = useMemo(() => mixBuilds(searchFeed.builds, feed.builds)
     .filter(build => sourceSettings[build.source].enabled && matches(build, filters)), [searchFeed, feed, sourceSettings, filters])
+  const manualResults = manualQuery ? available.filter(build => searchFeed.builds.some(result => result.id === build.id)) : undefined
   useEffect(() => {
     let canceled = false
     void loadEngine().then(() => {
@@ -122,12 +123,13 @@ function App() {
   }, [current, restored, profile.deck.active?.id])
 
   useEffect(() => { setPages(0) }, [sourceSettings, refresh, query])
-  const nextPage = searchFeed.more ?? feed.more
+  const target = pagingTarget(deck.length, manualResults?.length, feed, searchFeed)
+  const nextPage = target === 'search' ? searchFeed.more : target === 'base' ? feed.more : undefined
   useEffect(() => {
-    if (!nextPage || pages >= 4 || deck.length > 1 || loading || searchLoading) return
+    if (!nextPage || pages >= 4 || loading || searchLoading) return
     let stale = false
     setPaging(true)
-    const applyPage = searchFeed.more ? setSearchFeed : setFeed
+    const applyPage = target === 'search' ? setSearchFeed : setFeed
     void nextPage().then(next => {
       if (stale) return
       applyPage(previous => previous.more === nextPage ? {
@@ -138,7 +140,7 @@ function App() {
       setPages(count => count + 1)
     }).finally(() => { if (!stale) setPaging(false) })
     return () => { stale = true; setPaging(false) }
-  }, [nextPage, searchFeed.more, deck.length, loading, searchLoading, pages])
+  }, [nextPage, target, loading, searchLoading, pages])
 
   useLayoutEffect(() => {
     const element = main.current
@@ -221,9 +223,9 @@ function App() {
           : tab === 'Filters' ? <FilterPanel filters={filters} apply={apply} />
             : tab === 'My likes' ? <Likes votes={votes} open={setDetail} />
               : tab === 'Suggestions' ? <Suggestions model={model} modelError={modelError} voted={votes.length > 0}
-                available={manualQuery ? available.filter(build => searchFeed.builds.some(result => result.id === build.id)) : available}
-                saved={profile.saved} open={setDetail} query={manualQuery} learned={learnedQuery(model?.affinities)}
-                search={value => { setManualQuery(value); setRefresh(count => count + 1) }} searching={searchLoading} searchNotes={searchFeed.notes}
+                available={manualResults ?? available} saved={profile.saved} open={setDetail} query={manualQuery} learned={learnedQuery(model?.affinities)}
+                search={value => { setManualQuery(value); setRefresh(count => count + 1) }}
+                searching={searchLoading || (paging && target === 'search')} searchNotes={searchFeed.notes}
                 save={build => changeProfile(previous => ({ ...previous,
                   saved: previous.saved.some(item => item.id === build.id)
                     ? previous.saved.filter(item => item.id !== build.id) : [...previous.saved, build],

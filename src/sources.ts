@@ -271,6 +271,11 @@ export function mixBuilds(...lists: Build[][]): Build[] {
   return builds
 }
 
+export function pagingTarget(deckCount: number, manualResultCount: number | undefined, base: Feed, search: Feed) {
+  if (search.more && (deckCount <= 1 || manualResultCount === 0)) return 'search'
+  if (base.more && deckCount <= 1) return 'base'
+}
+
 export function learnedQuery(affinities: Affinity[] = []) {
   const categories = new Set<string>()
   const terms = affinities.flatMap(({ feature, weight }) => {

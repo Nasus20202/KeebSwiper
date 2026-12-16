@@ -9,7 +9,7 @@ import { learn } from '../src/engine/model'
 import { swipeGesture } from '../src/gestures'
 import { Suggestions } from '../src/Panels'
 import { addVote, readProfile, updateProfile, writeProfile } from '../src/persistence'
-import { defaultSources, fetchFeed, learnedQuery, parseRedditPosts, parseYouTubeShorts } from '../src/sources'
+import { defaultSources, fetchFeed, learnedQuery, pagingTarget, parseRedditPosts, parseYouTubeShorts } from '../src/sources'
 
 const builds = [
   { id: 'one', name: '75% board', source: 'Reddit', layout: '75%', price: 120, sound: 'Thocky' },
@@ -136,6 +136,14 @@ describe('the deck', () => {
 })
 
 describe('configured sources', () => {
+  it('continues a filtered-out manual search even while unrelated cards fill the base deck', () => {
+    const base = { builds, notes: {} }
+    const search = { builds: [builds[2]], notes: {}, more: async () => base }
+    const filters = defaultFilters()
+    filters.exclude.layout.push('TKL')
+    expect(pagingTarget(3, search.builds.filter(build => matches(build, filters)).length, base, search)).toBe('search')
+    expect(pagingTarget(3, undefined, base, search)).toBeUndefined()
+  })
   it('takes Shorts lockups only and rejects lookalike thumbnail hostnames', () => {
     const contents = [{ videoRenderer: { videoId: 'zyxwvutsrqp' } }, { shortsLockupViewModel: {
       overlayMetadata: { primaryText: { content: 'Electrocapacitive switches' } },
