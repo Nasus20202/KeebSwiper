@@ -841,6 +841,11 @@ export function mixBuilds(...lists: Build[][]): Build[] {
   return [...builds.values()]
 }
 
+export function manualSearchResults(eligible: Build[], results: Build[]) {
+  const ids = new Set(results.map((build) => build.id))
+  return eligible.filter((build) => ids.has(build.id))
+}
+
 export function pagingTarget(deckCount: number, manualResultCount: number | undefined, base: Feed, search: Feed) {
   if (search.more && (deckCount <= 1 || manualResultCount === 0)) return 'search'
   if (base.more && deckCount <= 1) return 'base'

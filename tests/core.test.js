@@ -19,6 +19,7 @@ import {
   defaultSources,
   fetchFeed,
   learnedQuery,
+  manualSearchResults,
   mixBuilds,
   pagingTarget,
   parseInnerTubeShorts,
@@ -264,6 +265,29 @@ it('offers removal for saved builds that are no longer suggestions', () => {
     }),
   )
   expect(html).toContain('aria-label="Remove 75% board from saved builds"')
+})
+
+it('ranks explicit search results that the swipe deck excludes', () => {
+  const strong = Array.from({ length: 6 }, (_, i) => ({ ...builds[0], name: 'Custom keyboard', id: `strong-${i}` }))
+  const weak = { ...builds[0], id: 'weak', name: 'It sounds thocky' }
+  const unrated = { ...builds[0], id: 'unrated', name: 'My Q6' }
+  const filtered = { ...builds[0], id: 'filtered', name: 'My Q6 Pro' }
+  const eligible = [...strong, weak, unrated]
+  expect(relevantBuilds(eligible, discoveryRelevance([]))).toEqual(strong)
+  const available = manualSearchResults(eligible, [weak, unrated, filtered])
+  const markup = renderToStaticMarkup(
+    createElement(Suggestions, {
+      model: learn([], available),
+      votedIds: new Set(),
+      available,
+      saved: [],
+      query: 'Q6',
+      searchNotes: {},
+    }),
+  )
+  expect(markup).toContain('It sounds thocky')
+  expect(markup).toContain('My Q6')
+  expect(markup).not.toContain('My Q6 Pro')
 })
 
 it('places the labeled search input and submit button in the same row', () => {

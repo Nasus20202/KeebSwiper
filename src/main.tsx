@@ -18,6 +18,7 @@ import { discoveryRelevance, relevantBuilds } from './relevance'
 import {
   fetchFeed,
   learnedQuery,
+  manualSearchResults,
   mixBuilds,
   pagingTarget,
   sourceIncludesBuild,
@@ -170,12 +171,11 @@ function App() {
   )
   const relevance = useMemo(() => discoveryRelevance(catalog), [catalog])
   const available = useMemo(() => relevantBuilds(eligible, relevance), [eligible, relevance])
-  const manualResults = manualQuery
-    ? relevantBuilds(
-        eligible.filter((build) => searchFeed.builds.some((result) => result.id === build.id)),
-        relevance,
-      )
-    : undefined
+  const manualResults = useMemo(
+    () => (manualQuery ? manualSearchResults(eligible, searchFeed.builds) : undefined),
+    [manualQuery, eligible, searchFeed.builds],
+  )
+  const suggestionBuilds = manualResults ?? available
   useEffect(() => {
     let canceled = false
     void loadEngine()
@@ -184,7 +184,7 @@ function App() {
           setModel(
             learn(
               votes.map((vote) => ({ ...vote, build: enrich(vote.build) })),
-              [...available, ...eligibleCatalog],
+              [...suggestionBuilds, ...eligibleCatalog],
             ),
           )
       })
@@ -194,7 +194,7 @@ function App() {
     return () => {
       canceled = true
     }
-  }, [votes, available, eligibleCatalog, enrich])
+  }, [votes, suggestionBuilds, eligibleCatalog, enrich])
 
   useLayoutEffect(() => {
     const page = main.current
@@ -463,7 +463,7 @@ function App() {
             model={model}
             modelError={modelError}
             votedIds={history}
-            available={manualResults ?? available}
+            available={suggestionBuilds}
             catalog={eligibleCatalog}
             saved={profile.saved}
             open={showDetails}
