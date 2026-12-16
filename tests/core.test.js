@@ -1,10 +1,13 @@
 import { readFileSync } from 'node:fs'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import * as tauri from '@tauri-apps/api/core'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { defaultFilters, matches } from '../src/domain'
 import { initSync } from '../src/engine/generated/keeb_engine.js'
 import { learn } from '../src/engine/model'
 import { swipeGesture } from '../src/gestures'
+import { Suggestions } from '../src/Panels'
 import { addVote, readProfile, updateProfile, writeProfile } from '../src/persistence'
 import { defaultSources, fetchFeed, learnedQuery, parseRedditPosts, parseYouTubeShorts } from '../src/sources'
 
@@ -16,6 +19,13 @@ const builds = [
 const listing = (children, after) => ({ data: { after, children: children.map(data => ({ data })) } })
 const post = (id, data = {}) => ({
   id, title: 'Keyboard', permalink: '/r/CustomKeyboards/comments/' + id + '/', ...data,
+})
+
+it('offers removal for saved builds that are no longer suggestions', () => {
+  const html = renderToStaticMarkup(createElement(Suggestions, {
+    model: { recommendations: [], affinities: [] }, available: [], saved: [builds[0]], searchNotes: {},
+  }))
+  expect(html).toContain('aria-label="Remove 75% board from saved builds"')
 })
 
 beforeAll(() => {

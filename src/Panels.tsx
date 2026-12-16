@@ -166,7 +166,10 @@ export function Suggestions({ model, modelError, voted, saved, available, save, 
       </div>
     </article>)}</div>
     {saved.length > 0 && <div className="saved-builds"><h2 className="section-title">Saved builds</h2>
-      {saved.map(build => <button className="button secondary" key={build.id} onClick={() => open(build)}>{build.name}</button>)}</div>}
+      {saved.map(build => <div className="button-row" key={build.id}>
+        <button className="button secondary" onClick={() => open(build)}>{build.name}</button>
+        <button className="button" aria-label={`Remove ${build.name} from saved builds`} onClick={() => save(build)}>Remove</button>
+      </div>)}</div>}
   </section>
 }
 
