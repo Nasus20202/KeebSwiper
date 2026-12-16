@@ -192,7 +192,7 @@ jobs:
     needs: build
     concurrency:
       group: publish-release
-      cancel-in-progress: false
+      queue: max
     # renovate: datasource=github-runners depName=ubuntu
     runs-on: ubuntu-26.04
     permissions:
