@@ -18,7 +18,16 @@ export const defaultSources = (): SourcesConfig => ({
 
 export type Feed = { builds: Build[]; notes: Partial<Record<SocialSource, string>>; more?: () => Promise<Feed> }
 const splitEntries = (raw: string) => [...new Set(raw.split(/[,\s]+/).filter(Boolean))]
+const subredditNames = (input: string) => splitEntries(input).map(name => name.replace(/^\/?r\//i, ''))
+  .filter(name => /^\w{2,21}$/.test(name)).slice(0, 8)
 const youtubeId = /^[\w-]{11}$/
+
+export function sourceIncludesBuild(config: SourcesConfig, build: Build) {
+  if (!config[build.source]?.enabled) return false
+  if (build.source !== 'Reddit') return true
+  const subreddit = build.url?.match(/^https:\/\/www\.reddit\.com\/r\/(\w+)\/comments\//i)?.[1].toLowerCase()
+  return Boolean(subreddit && subredditNames(config.Reddit.input).some(name => name.toLowerCase() === subreddit))
+}
 
 function providerUrl(raw: string | undefined, hosts: string[]) {
   if (typeof raw !== 'string') return
@@ -167,8 +176,7 @@ function redditToken(id: string) {
 }
 
 async function reddit(config: SourcesConfig, query: string, signal: AbortSignal, cursors?: Record<string, string>): Promise<SourceResult> {
-  const names = splitEntries(config.Reddit.input).map(name => name.replace(/^\/?r\//i, ''))
-    .filter(name => /^\w{2,21}$/.test(name) && (!cursors || Object.hasOwn(cursors, name))).slice(0, 8)
+  const names = subredditNames(config.Reddit.input).filter(name => !cursors || Object.hasOwn(cursors, name))
   if (!names.length) return { builds: [], note: 'Enter a subreddit name in Sources.' }
   const clientId = config.redditClientId.trim()
   let token: string | undefined

@@ -9,10 +9,11 @@ import { learn } from '../src/engine/model'
 import { swipeGesture } from '../src/gestures'
 import { Suggestions } from '../src/Panels'
 import { addVote, readProfile, undoVote, updateProfile, writeProfile } from '../src/persistence'
-import { defaultSources, fetchFeed, learnedQuery, pagingTarget, parseRedditPosts, parseYouTubeShorts } from '../src/sources'
+import { defaultSources, fetchFeed, learnedQuery, pagingTarget, parseRedditPosts, parseYouTubeShorts, sourceIncludesBuild } from '../src/sources'
 
 const builds = [
-  { id: 'one', name: '75% board', source: 'Reddit', layout: '75%', price: 120, sound: 'Thocky' },
+  { id: 'one', name: '75% board', source: 'Reddit', layout: '75%', price: 120, sound: 'Thocky',
+    url: 'https://www.reddit.com/r/CustomKeyboards/comments/one/' },
   { id: 'two', name: '65% board', source: 'Reddit', layout: '65%', price: 180, sound: 'Clacky' },
   { id: 'three', name: 'TKL board', source: 'YouTube Shorts', layout: 'TKL' },
 ]
@@ -145,6 +146,13 @@ describe('the deck', () => {
 })
 
 describe('configured sources', () => {
+  it('does not keep a cached Reddit card after its subreddit is removed', () => {
+    const sources = defaultSources()
+    sources.Reddit.input = '/r/customkeyboards, BudgetKeebs'
+    expect(sourceIncludesBuild(sources, builds[0])).toBe(true)
+    sources.Reddit.input = 'BudgetKeebs'
+    expect(sourceIncludesBuild(sources, builds[0])).toBe(false)
+  })
   it('continues a filtered-out manual search even while unrelated cards fill the base deck', () => {
     const base = { builds, notes: {} }
     const search = { builds: [builds[2]], notes: {}, more: async () => base }

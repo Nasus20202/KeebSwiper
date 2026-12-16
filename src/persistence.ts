@@ -1,5 +1,5 @@
 import { defaultFilters, matches, type Build, type Filters, type Vote } from './domain'
-import { defaultSources, type SourcesConfig } from './sources'
+import { defaultSources, sourceIncludesBuild, type SourcesConfig } from './sources'
 
 export const STORAGE_KEY = 'keebswiper:v1'
 export interface LocalProfile {
@@ -64,7 +64,7 @@ export function addVote(votes: Vote[], vote: Vote) {
 }
 
 export function undoVote(profile: LocalProfile, build: Build) {
-  if (!profile.sources[build.source]?.enabled || !matches(build, profile.filters)) return profile
+  if (!sourceIncludesBuild(profile.sources, build) || !matches(build, profile.filters)) return profile
   return { ...profile, votes: profile.votes.filter(vote => vote.build.id !== build.id),
     deck: { ...profile.deck, active: build } }
 }

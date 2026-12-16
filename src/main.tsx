@@ -7,7 +7,7 @@ import { learn, loadEngine } from './engine/model'
 import type { Gesture } from './gestures'
 import { Detail, FilterPanel, Likes, ProfilePanel, Suggestions } from './Panels'
 import { addVote, readProfile, undoVote, updateProfile, type ProfileChange } from './persistence'
-import { fetchFeed, learnedQuery, mixBuilds, pagingTarget, type Feed, type SourcesConfig } from './sources'
+import { fetchFeed, learnedQuery, mixBuilds, pagingTarget, sourceIncludesBuild, type Feed, type SourcesConfig } from './sources'
 import './styles.css'
 
 const tabs = [
@@ -89,7 +89,7 @@ function App() {
   }, [sourceSettings, query, manualQuery, refresh])
 
   const available = useMemo(() => mixBuilds(searchFeed.builds, feed.builds)
-    .filter(build => sourceSettings[build.source].enabled && matches(build, filters)), [searchFeed, feed, sourceSettings, filters])
+    .filter(build => sourceIncludesBuild(sourceSettings, build) && matches(build, filters)), [searchFeed, feed, sourceSettings, filters])
   const manualResults = manualQuery ? available.filter(build => searchFeed.builds.some(result => result.id === build.id)) : undefined
   useEffect(() => {
     let canceled = false
@@ -107,7 +107,7 @@ function App() {
   const history = new Set(votes.map(vote => vote.build.id))
   const deck = available.filter(build => !history.has(build.id))
   const savedCard = profile.deck.active
-  const canRestore = savedCard && sourceSettings[savedCard.source]?.enabled && !history.has(savedCard.id) && matches(savedCard, filters)
+  const canRestore = savedCard && sourceIncludesBuild(sourceSettings, savedCard) && !history.has(savedCard.id) && matches(savedCard, filters)
   const current = deck.find(build => build.id === currentId) ?? (canRestore ? savedCard : undefined)
     ?? deck.find(build => !profile.deck.seen.includes(build.id)) ?? deck[0]
   const liveCount = feed.builds.length + searchFeed.builds.length
@@ -233,7 +233,10 @@ function App() {
                 : <ProfilePanel votes={votes} model={model} autoSound={profile.autoSound}
                   sourceSettings={sourceSettings} notes={feed.notes} loading={loading}
                   saveSources={(sources: SourcesConfig) => {
-                    changeProfile(previous => ({ ...previous, sources }))
+                    changeProfile(previous => ({ ...previous, sources,
+                      deck: previous.deck.active && !sourceIncludesBuild(sources, previous.deck.active)
+                        ? { ...previous.deck, active: undefined } : previous.deck,
+                    }))
                     setRefresh(value => value + 1)
                   }}
                   setAutoSound={autoSound => changeProfile(previous => ({ ...previous, autoSound }))}
