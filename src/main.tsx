@@ -3,13 +3,14 @@ import { exit, onBackButtonPress } from '@tauri-apps/api/app'
 import { isTauri } from '@tauri-apps/api/core'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
-import { BookOpen, Heart, Keyboard, Layers2, SlidersHorizontal, Sparkles, UserRound } from 'lucide-react'
+import { Keyboard, SlidersHorizontal } from 'lucide-react'
 import { CatalogBrowser } from './CatalogBrowser'
 import { catalogEnricher, discoveryNames, filterCatalog, loadCatalog, type CatalogItem } from './catalog'
 import { Actions, Deck } from './Deck'
 import { matches, type Build, type Filters, type Profile, type Reaction } from './domain'
 import { learn, loadEngine } from './engine/model'
 import type { Gesture } from './gestures'
+import { MainNavigation, type Screen } from './MainNavigation'
 import { backDestination } from './navigation'
 import { Detail, FilterPanel, Likes, ProfilePanel, Suggestions } from './Panels'
 import { addVote, rateCatalogItem, readProfile, undoVote, updateProfile, type ProfileChange } from './persistence'
@@ -34,20 +35,10 @@ function transitionPage(update: () => void) {
   document.startViewTransition(() => flushSync(update))
 }
 
-const tabs = [
-  ['Swipe', Layers2],
-  ['Filters', SlidersHorizontal],
-  ['My likes', Heart],
-  ['Suggestions', Sparkles],
-  ['Catalog', BookOpen],
-  ['Profile', UserRound],
-] as const
-type Tab = (typeof tabs)[number][0]
-
 function App() {
   const [profile, setProfile] = useState(readProfile)
   const [persistent, setPersistent] = useState(true)
-  const [tab, setTab] = useState<Tab>('Swipe')
+  const [tab, setTab] = useState<Screen>('Swipe')
   const [detail, setDetail] = useState<Build>()
   const [confirmReset, setConfirmReset] = useState(false)
   const [currentId, setCurrentId] = useState<string>()
@@ -328,7 +319,7 @@ function App() {
     toastTimer.current = setTimeout(() => setToast(''), 1700)
   }
 
-  function select(next: Tab) {
+  function select(next: Screen) {
     clearTimeout(toastTimer.current)
     setToast('')
     if (next === tab && !detail) return
@@ -523,14 +514,7 @@ function App() {
           <Actions vote={(reaction) => vote(detail, reaction)} />
         </div>
       )}
-      <nav className="bottom" aria-label="Main navigation">
-        {tabs.map(([label, Icon]) => (
-          <button key={label} onClick={() => select(label)} aria-current={label === tab ? 'page' : undefined}>
-            <Icon size={22} strokeWidth={label === tab ? 2.35 : 1.8} />
-            <span>{label}</span>
-          </button>
-        ))}
-      </nav>
+      <MainNavigation screen={tab} select={select} />
       <div className="toast" role="status">
         {toast}
       </div>
