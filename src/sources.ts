@@ -10,6 +10,7 @@ export type SourcesConfig = Record<SocialSource, SourceConfig> & {
   youtubeKey: string
   youtubeChannels: string
   redditClientId: string
+  redditMirrors: string
 }
 export const defaultSources = (): SourcesConfig => ({
   Reddit: { enabled: true, input: 'MechanicalKeyboards, CustomKeyboards, BudgetKeebs' },
@@ -17,6 +18,7 @@ export const defaultSources = (): SourcesConfig => ({
   youtubeKey: '',
   youtubeChannels: '',
   redditClientId: '',
+  redditMirrors: 'redlib.hbubli.cc, redlib.reallyaweso.me, redlib.utilibre.org',
 })
 
 export type Feed = {
@@ -27,6 +29,14 @@ export type Feed = {
   more?: () => Promise<Feed>
 }
 const splitEntries = (raw: string) => [...new Set(raw.split(/[,\s]+/).filter(Boolean))]
+const redditMirrorHosts = (input: string) =>
+  [
+    ...new Set(
+      splitEntries(input.toLowerCase()).filter(
+        (host) => /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$/.test(host) && host.length <= 253,
+      ),
+    ),
+  ].slice(0, 8)
 const subredditNames = (input: string) =>
   splitEntries(input)
     .map((name) => name.replace(/^\/?r\//i, ''))
@@ -127,14 +137,39 @@ export function parseRedditPosts(response: unknown, subreddit: string): Build[] 
   })
 }
 
-function redditFeedMedia(entry: Element, html: string): Media | undefined {
-  const embedded = [...html.matchAll(/<(?:a|img|source|video)\b[^>]*?\s(?:href|src)\s*=\s*["']([^"'<>]+)["']/gi)].map(
-    (match) => match[1],
-  )
-  const tagged = ['media:thumbnail', 'media:content', 'enclosure'].flatMap((tag) =>
-    Array.from(entry.getElementsByTagName(tag), (element) => element.getAttribute('url') ?? ''),
-  )
-  const urls = [...embedded, ...tagged]
+function mirrorLink(raw: string, host: string) {
+  try {
+    return providerUrl(new URL(raw, 'https://' + host).href, [host])
+  } catch {
+    return undefined
+  }
+}
+
+function mirrorMediaUrl(raw: string, host: string) {
+  const resolved = mirrorLink(raw.replaceAll('&amp;', '&'), host)
+  if (!resolved) return
+  const url = new URL(resolved)
+  const routes = [
+    ['/img/', 'i.redd.it'],
+    ['/preview/pre/', 'preview.redd.it'],
+    ['/vid/', 'v.redd.it'],
+  ]
+  for (const [prefix, cdn] of routes) {
+    const path = url.pathname.slice(prefix.length)
+    if (url.pathname.startsWith(prefix) && path && /^[\w./-]+$/.test(path) && !path.startsWith('/'))
+      return 'https://' + cdn + '/' + path + url.search
+  }
+}
+
+function redditLinkedMedia(raw: string[], mirrorHost?: string): Media | undefined {
+  const urls = mirrorHost
+    ? raw.flatMap((url) => {
+        const cdn = mirrorMediaUrl(url, mirrorHost)
+        if (!cdn) return [url]
+        const id = cdn.match(/^https:\/\/v\.redd\.it\/([\w-]+)\/CMAF\/\d+\.mp4(?:\?|$)/)?.[1]
+        return id ? [cdn, 'https://v.redd.it/' + id + '/HLSPlaylist.m3u8'] : [cdn]
+      })
+    : raw
   const clips = urls.flatMap((url) => providerUrl(url, ['v.redd.it']) ?? [])
   const fallback = clips.find((url) => new URL(url).pathname.endsWith('.mp4'))
   const hls = clips.find((url) => new URL(url).pathname.endsWith('.m3u8'))
@@ -144,7 +179,33 @@ function redditFeedMedia(entry: Element, html: string): Media | undefined {
   if (images.length) return { type: 'image', url: images[0] }
 }
 
-export function parseRedditFeed(xml: string, subreddit: string): Build[] {
+function redditFeedMedia(entry: Element, html: string, mirrorHost?: string): Media | undefined {
+  const embedded = [...html.matchAll(/<(?:a|img|source|video)\b[^>]*?\s(?:href|src)\s*=\s*["']([^"'<>]+)["']/gi)].map(
+    (match) => match[1],
+  )
+  const tagged = ['media:thumbnail', 'media:content', 'enclosure'].flatMap((tag) =>
+    Array.from(entry.getElementsByTagName(tag), (element) => element.getAttribute('url') ?? ''),
+  )
+  return redditLinkedMedia([...embedded, ...tagged], mirrorHost)
+}
+
+function redditPermalink(raw: string | undefined, mirrorHost?: string) {
+  const url =
+    providerUrl(raw, ['www.reddit.com', 'old.reddit.com', 'reddit.com']) ??
+    (raw && mirrorHost ? mirrorLink(raw, mirrorHost) : undefined)
+  if (!url) return
+  const { pathname } = new URL(url)
+  const match = pathname.match(/^\/r\/(\w+)\/comments\/(\w+)(?:\/|$)/)
+  if (match) return { id: 'reddit:' + match[2], credit: 'r/' + match[1], url: 'https://www.reddit.com' + pathname }
+}
+
+const redditBody = (html: string) =>
+  html
+    .replace(/<br\b[^>]*>|<\/(?:p|li)\s*>/gi, '\n')
+    .replace(/<[^>]*>/g, ' ')
+    .trim()
+
+export function parseRedditFeed(xml: string, subreddit: string, mirrorHost?: string): Build[] {
   const doc = new DOMParser().parseFromString(xml, 'application/xml')
   const root = doc.documentElement
   if (!root || !['feed', 'rss'].includes(root.localName) || doc.getElementsByTagName('parsererror').length)
@@ -152,26 +213,73 @@ export function parseRedditFeed(xml: string, subreddit: string): Build[] {
   return Array.from(root.getElementsByTagName(root.localName === 'feed' ? 'entry' : 'item')).flatMap((entry) => {
     const child = (name: string) => entry.getElementsByTagName(name)[0]
     const href = child('link')?.getAttribute('href') || child('link')?.textContent?.trim()
-    const url = providerUrl(href ?? undefined, ['www.reddit.com', 'old.reddit.com', 'reddit.com'])
+    const post = redditPermalink(href ?? undefined, mirrorHost)
     const title = child('title')?.textContent?.trim()
-    if (!url || !title) return []
-    const match = new URL(url).pathname.match(/^\/r\/(\w+)\/comments\/(\w+)(?:\/|$)/)
-    if (!match) return []
-    const html = child('content')?.textContent || child('description')?.textContent || ''
-    const body = html
-      .replace(/<br\b[^>]*>|<\/(?:p|li)\s*>/gi, '\n')
-      .replace(/<[^>]*>/g, ' ')
-      .trim()
+    if (!post || !title) return []
+    const html =
+      entry.getElementsByTagNameNS('http://purl.org/rss/1.0/modules/content/', 'encoded')[0]?.textContent?.trim() ||
+      child('content')?.textContent ||
+      child('description')?.textContent ||
+      ''
     return [
       {
-        id: 'reddit:' + match[2],
+        ...post,
         name: title,
-        credit: 'r/' + match[1],
         source: 'Reddit',
         redditFeed: subreddit,
-        url: 'https://www.reddit.com' + new URL(url).pathname,
-        media: redditFeedMedia(entry, html),
-        ...extractSpecs({ title, selftext: body }),
+        media: redditFeedMedia(entry, html, mirrorHost),
+        ...extractSpecs({ title, selftext: redditBody(html) }),
+      },
+    ]
+  })
+}
+
+function parseRedditMirrorHtml(html: string, subreddit: string, host: string): Build[] {
+  const template = document.createElement('template')
+  template.innerHTML = html
+  const hasClass = (element: Element, token: string) =>
+    (element.getAttribute('class') ?? '').split(/\s+/).includes(token)
+  function descendants(node: Node): Element[] {
+    return Array.from(node.childNodes).flatMap((child) =>
+      child.nodeType === 1 ? [child as Element, ...descendants(child)] : [],
+    )
+  }
+  function postText(node: Node): string {
+    if (node.nodeType === 3) return node.textContent ?? ''
+    if (node.nodeType !== 1) return ''
+    const text = Array.from(node.childNodes, postText).join('')
+    return ['br', 'p', 'li'].includes((node as Element).localName) ? text + '\n' : text
+  }
+  return descendants(template.content).flatMap((entry) => {
+    if (!hasClass(entry, 'post') || hasClass(entry, 'stickied') || hasClass(entry, 'nsfw')) return []
+    const elements = descendants(entry)
+    const heading = elements.find((element) => hasClass(element, 'post_title'))
+    const link =
+      heading && descendants(heading).find((element) => element.localName === 'a' && !hasClass(element, 'post_flair'))
+    const post = redditPermalink(link?.getAttribute('href') ?? undefined, host)
+    const title = link?.textContent?.trim()
+    if (!post || !title) return []
+    const body = elements.find((element) => hasClass(element, 'post_body'))
+    const selftext = body && postText(body).trim()
+    const flair = elements.find((element) => hasClass(element, 'post_flair'))?.textContent?.trim()
+    const media = (className: string) =>
+      elements
+        .filter((element) => hasClass(element, className))
+        .flatMap((element) =>
+          descendants(element).map(
+            (child) => child.getAttribute('src') || (child.localName === 'a' && child.getAttribute('href')) || '',
+          ),
+        )
+    return [
+      {
+        ...post,
+        source: 'Reddit',
+        redditFeed: subreddit,
+        name: title,
+        flair,
+        blurb: selftext?.slice(0, 1500),
+        media: redditLinkedMedia(media('post_media_content'), host) ?? redditLinkedMedia(media('post_thumbnail'), host),
+        ...extractSpecs({ title, flair, selftext }),
       },
     ]
   })
@@ -451,6 +559,7 @@ async function reddit(
     }
   }
   const native = isTauri()
+  const mirrorHosts = native ? redditMirrorHosts(config.redditMirrors) : []
   const results = await Promise.all(
     names.map(async (name) => {
       const params: Record<string, string> = { limit: '12', raw_json: '1' }
@@ -503,6 +612,33 @@ async function reddit(
           errors.push(http)
           attempts.push(label + ' (' + (http || (status ? status + ', invalid response' : 'request failed')) + ')')
           if (http === 'HTTP 429') break
+        }
+      }
+      for (const host of mirrorHosts) {
+        for (const rss of [true, false]) {
+          signal.throwIfAborted()
+          const label = host + '/r/' + name + (rss ? '/hot.rss' : '/hot')
+          let status = ''
+          try {
+            const response = await invoke<{ status: number; body: string }>('reddit_mirror_request', {
+              host,
+              mirrorHosts,
+              subreddit: name,
+              rss,
+            })
+            signal.throwIfAborted()
+            status = 'HTTP ' + response.status
+            const builds = rss
+              ? parseRedditFeed(response.body, name, host)
+              : parseRedditMirrorHtml(response.body, name, host)
+            attempts.push(label + ' (' + status + (builds.length ? ')' : ', no posts)'))
+            if (builds.length) return { builds, name, attempts, errors, ok: true }
+          } catch (error) {
+            signal.throwIfAborted()
+            const http = failure(error).replace(/[()]/g, '').trim()
+            attempts.push(label + ' (' + (http || (status ? status + ', invalid response' : 'request failed')) + ')')
+            if (http === 'HTTP 429') break
+          }
         }
       }
       return { builds: [], name, attempts, errors, ok: false }

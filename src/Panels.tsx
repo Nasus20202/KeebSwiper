@@ -329,6 +329,19 @@ function SourcesPanel({
                   <small>If public listings are blocked, use an approved Reddit app ID for authenticated access.</small>
                 </label>
               )}
+              {source === 'Reddit' && (
+                <label>
+                  Reddit mirror hosts (optional, Tauri only)
+                  <input
+                    value={sources.redditMirrors}
+                    maxLength={2048}
+                    onChange={(event) => setSources({ ...sources, redditMirrors: event.currentTarget.value })}
+                  />
+                  <small>
+                    Comma-separated hostnames used if direct Reddit fails. Clear the list to disable mirrors.
+                  </small>
+                </label>
+              )}
               {source === 'YouTube Shorts' && (
                 <>
                   <label>
