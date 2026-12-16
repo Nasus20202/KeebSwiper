@@ -13,7 +13,7 @@ import { swipeGesture } from '../src/gestures'
 import { fillBoardSpecs, lookupBoard, parseBoardPage } from '../src/keyboardDb'
 import { Media } from '../src/Media'
 import { ProfilePanel, Suggestions } from '../src/Panels'
-import { addVote, readProfile, undoVote, updateProfile, writeProfile } from '../src/persistence'
+import { addVote, readProfile, restoreDeckCard, undoVote, updateProfile, writeProfile } from '../src/persistence'
 import { discoveryRelevance, relevantBuilds } from '../src/relevance'
 import {
   defaultSources,
@@ -470,6 +470,23 @@ describe('the deck', () => {
     expect(undoVote(profile, builds[0])).toBe(profile)
     profile.filters.max = 150
     expect(undoVote(profile, builds[0])).toMatchObject({ votes: [], deck: { active: builds[0] } })
+  })
+
+  it('restores a persisted or undone card missing from a refreshed feed', () => {
+    const profile = readProfile({ getItem: () => null })
+    const [active, refreshed] = builds
+    const resolve = (card) => [refreshed].find((item) => item.id === card.id) ?? card
+    profile.deck.active = active
+    expect(restoreDeckCard(profile, resolve)).toEqual(active)
+    profile.votes = [{ build: active, reaction: 'like' }]
+    expect(restoreDeckCard(profile, resolve)).toBeUndefined()
+    const undone = undoVote(profile, active, resolve)
+    expect(restoreDeckCard(undone, resolve)).toEqual(active)
+    undone.filters.max = 50
+    expect(restoreDeckCard(undone, resolve)).toBeUndefined()
+    undone.filters.max = 150
+    undone.sources.Reddit.enabled = false
+    expect(restoreDeckCard(undone, resolve)).toBeUndefined()
   })
 
   it('keeps the vote when a newly known layout would hide the restored card', () => {

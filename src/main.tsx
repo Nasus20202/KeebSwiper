@@ -13,7 +13,15 @@ import type { Gesture } from './gestures'
 import { MainNavigation, type Screen } from './MainNavigation'
 import { backDestination } from './navigation'
 import { Detail, FilterPanel, Likes, ProfilePanel, Suggestions } from './Panels'
-import { addVote, rateCatalogItem, readProfile, undoVote, updateProfile, type ProfileChange } from './persistence'
+import {
+  addVote,
+  rateCatalogItem,
+  readProfile,
+  restoreDeckCard,
+  undoVote,
+  updateProfile,
+  type ProfileChange,
+} from './persistence'
 import { discoveryRelevance, relevantBuilds } from './relevance'
 import {
   fetchFeed,
@@ -245,16 +253,11 @@ function App() {
     eligible.filter((build) => !history.has(build.id)),
     relevance,
   )
-  const savedCard = profile.deck.active && enrich(profile.deck.active)
-  const canRestore =
-    savedCard &&
-    sourceIncludesBuild(sourceSettings, savedCard) &&
-    !history.has(savedCard.id) &&
-    matches(savedCard, filters) &&
-    (deck.some((build) => build.id === savedCard.id) || (loading && relevance(savedCard) >= 2))
+  const resolveCard = (build: Build) => liveBuilds.find((item) => item.id === build.id) ?? enrich(build)
+  const savedCard = restoreDeckCard(profile, resolveCard)
   const current =
     deck.find((build) => build.id === currentId) ??
-    (canRestore ? savedCard : undefined) ??
+    savedCard ??
     deck.find((build) => !profile.deck.seen.includes(build.id)) ??
     deck[0]
   const liveCount = feed.builds.length + searchFeed.builds.length + discovered.length
@@ -375,9 +378,7 @@ function App() {
   function undo() {
     const previous = lastSwipe
     if (!previous) return
-    const result = changeProfile((state) =>
-      undoVote(state, previous.build, (build) => liveBuilds.find((item) => item.id === build.id) ?? enrich(build)),
-    )
+    const result = changeProfile((state) => undoVote(state, previous.build, resolveCard))
     if (result.votes.some((vote) => vote.build.id === previous.build.id)) {
       announce('Allow this card in Filters and Sources before undoing')
       return

@@ -97,9 +97,21 @@ export function rateCatalogItem(profile: LocalProfile, build: Build, reaction: E
   }
 }
 
+function canShowDeckCard(profile: LocalProfile, build: Build) {
+  return sourceIncludesBuild(profile.sources, build) && matches(build, profile.filters)
+}
+
+export function restoreDeckCard(profile: LocalProfile, resolve = (build: Build) => build) {
+  if (!profile.deck.active) return undefined
+  const build = resolve(profile.deck.active)
+  return canShowDeckCard(profile, build) && !profile.votes.some((vote) => vote.build.id === build.id)
+    ? build
+    : undefined
+}
+
 export function undoVote(profile: LocalProfile, votedBuild: Build, resolve = (build: Build) => build) {
   const build = resolve(votedBuild)
-  if (!sourceIncludesBuild(profile.sources, build) || !matches(build, profile.filters)) return profile
+  if (!canShowDeckCard(profile, build)) return profile
   return {
     ...profile,
     votes: profile.votes.filter((vote) => vote.build.id !== build.id),
