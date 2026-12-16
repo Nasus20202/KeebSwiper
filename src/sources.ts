@@ -219,6 +219,12 @@ async function youtubeChannel(channel: string, signal: AbortSignal) {
 async function youtube(config: SourcesConfig, query: string, signal: AbortSignal, cursors?: Record<string, string>): Promise<SourceResult> {
   const phrase = query || config['YouTube Shorts'].input.trim()
   const key = config.youtubeKey.trim()
+  const native = isTauri()
+  const channels = !native || query || cursors ? [] : splitEntries(config.youtubeChannels)
+    .filter(channel => /^(?:@[\w.-]{1,64}|UC[\w-]{22})$/.test(channel)).slice(0, 4)
+  const tasks = channels.map(channel => youtubeChannel(channel, signal))
+  const channelResults = Promise.allSettled(tasks)
+  let search: SourceResult | undefined
   let note = ''
   if (key && phrase) {
     try {
@@ -229,26 +235,28 @@ async function youtube(config: SourcesConfig, query: string, signal: AbortSignal
       }), signal)
       const builds = parseYouTubeSearch(result)
       const page = (result as { nextPageToken?: string } | null)?.nextPageToken
-      if (builds.length) return { builds, note: builds.length + ' YouTube results; the Data API also returns regular short videos.',
+      if (builds.length) search = { builds, note: builds.length + ' YouTube results; the Data API also returns regular short videos.',
         cursors: typeof page === 'string' && page !== cursors?.page ? { page } : undefined }
-      note = 'No results from the YouTube Data API. '
+      else note = 'No results from the YouTube Data API. '
     } catch (error) {
       note = 'YouTube API unavailable' + failure(error) + '; check your key or quota. '
     }
   }
-  if (cursors) return { builds: [], note: note || 'No additional YouTube results.' }
-  if (!isTauri()) return { builds: [], note: note + 'Use the desktop/mobile app for keyless YouTube, or enter a Data API key in Sources.' }
-  const channels = query ? [] : splitEntries(config.youtubeChannels)
-    .filter(channel => /^(?:@[\w.-]{1,64}|UC[\w-]{22})$/.test(channel)).slice(0, 4)
-  const tasks = channels.map(channel => youtubeChannel(channel, signal))
-  if (phrase) tasks.push(request(endpoint('https://www.youtube.com/results', {
+  if (cursors) return search ?? { builds: [], note: note || 'No additional YouTube results.' }
+  if (!native) return search ?? { builds: [], note: note + 'Use the desktop/mobile app for keyless YouTube, or enter a Data API key in Sources.' }
+  const publicSearch = !search && phrase ? Promise.allSettled([request(endpoint('https://www.youtube.com/results', {
     search_query: phrase, sp: 'EgIYAQ==',
-  }), signal).then(html => parseYouTubeShorts(html)))
-  const results = await Promise.allSettled(tasks)
+  }), signal).then(html => parseYouTubeShorts(html))]) : []
+  const [fromChannels, fromSearch] = await Promise.all([channelResults, publicSearch])
+  const results = [...fromChannels, ...fromSearch]
   const builds = results.flatMap(result => result.status === 'fulfilled' ? result.value : [])
   const errors = results.filter(result => result.status === 'rejected')
-  return { builds, note: note + (builds.length ? builds.length + ' YouTube Shorts loaded. '
-    : 'No YouTube Shorts found. ') + (errors.length ? 'Some public YouTube requests failed' + failure(errors[0].reason) + '.' : '') }
+  return {
+    builds: mixBuilds(builds, search?.builds ?? []), cursors: search?.cursors,
+    note: (search?.note ? search.note + ' ' : note)
+      + (builds.length ? builds.length + ' YouTube Shorts loaded. ' : search ? '' : 'No YouTube Shorts found. ')
+      + (errors.length ? 'Some public YouTube requests failed' + failure(errors[0].reason) + '.' : ''),
+  }
 }
 
 export function mixBuilds(...lists: Build[][]): Build[] {

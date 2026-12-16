@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
+import * as tauri from '@tauri-apps/api/core'
 import { defaultFilters, matches } from '../src/domain'
 import { initSync } from '../src/engine/generated/keeb_engine.js'
 import { learn } from '../src/engine/model'
@@ -185,6 +186,34 @@ describe('configured sources', () => {
       expect(next.more).toBeUndefined()
     } finally {
       vi.unstubAllGlobals()
+    }
+  })
+
+  it('loads the native channel feed even when the optional YouTube API search succeeds', async () => {
+    const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
+    const invoke = vi.spyOn(tauri, 'invoke').mockImplementation(async (_, { url }) => {
+      if (url.includes('googleapis')) return JSON.stringify({ items: [
+        { id: { videoId: 'abcdefghijk' }, snippet: { title: 'API result' } },
+      ], nextPageToken: 'page2' })
+      if (url.includes('videos.xml')) return ''
+      const contents = { shortsLockupViewModel: {
+        overlayMetadata: { primaryText: { content: 'Channel Short' } },
+        onTap: { innertubeCommand: { reelWatchEndpoint: { videoId: 'zyxwvutsrqp' } } },
+      } }
+      return '<script>var ytInitialData = ' + JSON.stringify({ contents }) + ';</script>'
+    })
+    try {
+      const config = defaultSources()
+      config.Reddit.enabled = false
+      config.youtubeChannels = 'UCabcdefghijklmnopqrstuv'
+      config.youtubeKey = 'test'
+      const result = await fetchFeed(config, new AbortController().signal)
+      expect(result.builds.map(build => build.name)).toEqual(['Channel Short', 'API result'])
+      expect(invoke.mock.calls.some(([, { url }]) => url.includes('/feeds/videos.xml'))).toBe(true)
+      expect(result.more).toBeTypeOf('function')
+    } finally {
+      invoke.mockRestore()
+      native.mockRestore()
     }
   })
 
