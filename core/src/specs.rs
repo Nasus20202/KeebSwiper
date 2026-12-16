@@ -146,23 +146,48 @@ fn build_price(text: &str) -> Option<u32> {
         })
 }
 
+fn labeled_fields(text: &str) -> Vec<(String, &str)> {
+    static LABEL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)\b(keyboard(?: brand| model)?|board|kit|brand|model|",
+            r"layout|switch(?:es)?(?: name| used| type)?|keycaps?|keycap profile|keycap material|",
+            r"plate|case(?: material)?|mount(?:ing)?|stabilizers?|stabs|sound(?: profile)?|",
+            r"(?:build |board |keyboard )?(?:price|cost|total))[\t ]*[:=][\t ]*"
+        ))
+        .unwrap()
+    });
+    let mut labels = LABEL.captures_iter(text).peekable();
+    let mut fields = Vec::new();
+    while let Some(label) = labels.next() {
+        let start = label.get(0).unwrap().end();
+        let end = labels
+            .peek()
+            .map_or(text.len(), |next| next.get(0).unwrap().start());
+        let value = text[start..end]
+            .split(['\r', '\n', '|', ';', ','])
+            .next()
+            .unwrap_or_default()
+            .trim();
+        if !value.is_empty() && value.chars().count() <= 100 {
+            fields.push((label[1].to_ascii_lowercase(), value));
+        }
+    }
+    fields
+}
+
 pub fn extract_specs(post: &PostText) -> Specs {
     let text = [&post.title, &post.selftext, &post.description, &post.flair]
         .map(|value| value.replace("**", "").replace("__", ""))
         .join("\n");
-    let board = stated(capture!(
-        &text,
-        r"(?im)(?:^|[|;])[\t >*-]*(?:keyboard(?: model)?|board|kit)[\t ]*[:=][\t ]*([^\r\n;,|]{1,100})"
-    ))
-    .or_else(|| {
-        let brand = stated(capture!(
-            &text,
-            r"(?im)(?:^|[|;])[\t >*-]*(?:keyboard )?brand[\t ]*[:=][\t ]*([^\r\n;,|]{1,100})"
-        ))?;
-        let model = stated(capture!(
-            &text,
-            r"(?im)(?:^|[|;])[\t >*-]*model[\t ]*[:=][\t ]*([^\r\n;,|]{1,100})"
-        ))?;
+    let fields = labeled_fields(&text);
+    let field = |names: &[&str]| {
+        fields
+            .iter()
+            .find_map(|(label, value)| names.contains(&label.as_str()).then_some(*value))
+    };
+    let board = stated(field(&["keyboard", "keyboard model", "board", "kit"])).or_else(|| {
+        let brand = stated(field(&["keyboard brand", "brand"]))?;
+        let model = stated(field(&["model"]))?;
         Some(format!("{brand} {model}"))
     });
     let layout = sized_layout(&text)
@@ -183,11 +208,15 @@ pub fn extract_specs(post: &PostText) -> Specs {
             "full size" | "full-size" => "Full-size".into(),
             _ => canonical(&v.replace(' ', "")),
         });
-    let switches = stated(capture!(
-        &text,
-        r"(?im)(?:^|[|;])[\t >*-]*(?:switch(?:es)?|switch(?:es)? (?:name|used))[\t ]*[:=][\t ]*([^\r\n;,|]{1,100})"
-    ));
-    let typed = capture!(&text, r"(?im)(?:^|[|;])[\t >*-]*switch type[\t ]*[:=][\t ]*([^\r\n;,|]{1,100})")
+    let switches = stated(field(&[
+        "switch",
+        "switches",
+        "switch name",
+        "switches name",
+        "switch used",
+        "switches used",
+    ]));
+    let typed = field(&["switch type"])
         .or_else(|| capture!(&text, r"(?i)\b((?:(?:silent|linear|tactile|clicky|magnetic|electrocapacitive|electro[- ]capacitive|hall effect)\s+){1,3})switch(?:es)?\b"))
         .unwrap_or_default();
     let type_text =
@@ -220,10 +249,7 @@ pub fn extract_specs(post: &PostText) -> Specs {
     })
     .map(|(name, _)| name.to_owned())
     .collect();
-    let keycaps = stated(capture!(
-        &text,
-        r"(?im)^[\t >*-]*keycaps?[\t ]*[:=][\t ]*([^\r\n;,]{1,100})"
-    ));
+    let keycaps = stated(field(&["keycap", "keycaps"]));
     let keycap_profile = capture!(&text, r"(?i)\b(?:keycap profile\s*[:=]\s*|profile\s+)(Cherry|OEM|DSA|XDA|SA|MT3|KAT|MDA|KAM)\b")
         .or_else(|| capture!(&text, r"(?i)\b(Cherry|OEM|DSA|XDA|SA|MT3|KAT|MDA|KAM)\s+(?:profile|(?:(?:PBT|ABS)\s+)?keycaps?)\b"))
         .or_else(|| capture!(keycaps.as_deref().unwrap_or_default(), r"(?i)\b(Cherry|OEM|DSA|XDA|SA|MT3|KAT|MDA|KAM)\b"))
@@ -240,16 +266,16 @@ pub fn extract_specs(post: &PostText) -> Specs {
         )
     })
     .map(canonical);
-    let plate = stated(capture!(&text, r"(?im)^[\t >*-]*plate[\t ]*[:=][\t ]*([^\r\n;,]{1,100})"))
+    let plate = stated(field(&["plate"]))
         .or_else(|| capture!(&text, r"(?i)\b(alumini?um|aluminum|steel|stainless steel|brass|POM|FR4|polycarbonate|carbon fiber|PC)\s+plate\b").map(canonical));
     let case_material = capture!(&text, r"(?i)\bcase(?: material)?\s*[:=]\s*(aluminum|aluminium|polycarbonate|injection-molded plastic|ABS|wood)\b")
         .or_else(|| capture!(&text, r"(?i)\b(aluminum|aluminium|polycarbonate|injection-molded plastic|ABS|wood)\s+case\b"))
         .map(canonical)
-        .or_else(|| stated(capture!(&text, r"(?im)^[\t >*-]*case material[\t ]*[:=][\t ]*([^\r\n;,]{1,100})")));
+        .or_else(|| stated(field(&["case material"])));
     let mount = capture!(&text, r"(?i)\b(gasket|tray|top|bottom|sandwich|o-ring|integrated plate|leaf spring)[- ]mount(?:ed)?\b")
         .map(canonical)
-        .or_else(|| stated(capture!(&text, r"(?im)^[\t >*-]*(?:mount|mounting)[\t ]*[:=][\t ]*([^\r\n;,]{1,100})")).map(|v| canonical(&v)));
-    let stabilizers = stated(capture!(&text, r"(?im)^[\t >*-]*(?:stabilizers?|stabs)[\t ]*[:=][\t ]*([^\r\n;,]{1,100})"))
+        .or_else(|| stated(field(&["mount", "mounting"])).map(|v| canonical(&v)));
+    let stabilizers = stated(field(&["stabilizer", "stabilizers", "stabs"]))
         .or_else(|| capture!(&text, r"(?i)\b(PCB screw-in|screw-in|PCB clip-in|clip-in|plate-mounted|Costar)\s+(?:stabilizers?|stabs)\b").map(canonical));
     let sound = capture!(&text, r"(?i)\b(thocky|clacky|creamy|marbly|quiet)\b").map(canonical);
     let price = build_price(&text);
@@ -273,6 +299,18 @@ pub fn extract_specs(post: &PostText) -> Specs {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn separates_inline_spec_fields() {
+        for separator in [" | ", "; ", " "] {
+            let specs = extract_specs(&PostText {
+                selftext: format!("**Keycaps:** GMK Dots{separator}**Plate:** FR4"),
+                ..Default::default()
+            });
+            assert_eq!(specs.keycaps.as_deref(), Some("GMK Dots"));
+            assert_eq!(specs.plate.as_deref(), Some("FR4"));
+        }
+    }
+
     #[test]
     fn extracts_labeled_models_and_switches_from_formatted_posts() {
         let shorts = extract_specs(&PostText {
