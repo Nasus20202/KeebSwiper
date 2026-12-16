@@ -1,0 +1,6 @@
+/dist/
+/node_modules/
+/target/
+/src-tauri/gen/schemas/
+/public/keeb_engine.wasm
+*.local
