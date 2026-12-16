@@ -156,12 +156,13 @@ function App() {
     }
   }, [sourceSettings, query, manualQuery, refresh])
 
+  const liveBuilds = useMemo(
+    () => mixBuilds(searchFeed.builds, discovered, feed.builds).map(enrich),
+    [searchFeed, discovered, feed, enrich],
+  )
   const available = useMemo(
-    () =>
-      mixBuilds(searchFeed.builds, discovered, feed.builds)
-        .map(enrich)
-        .filter((build) => sourceIncludesBuild(sourceSettings, build) && matches(build, filters)),
-    [searchFeed, discovered, feed, enrich, sourceSettings, filters],
+    () => liveBuilds.filter((build) => sourceIncludesBuild(sourceSettings, build) && matches(build, filters)),
+    [liveBuilds, sourceSettings, filters],
   )
   const manualResults = manualQuery
     ? available.filter((build) => searchFeed.builds.some((result) => result.id === build.id))
@@ -331,7 +332,9 @@ function App() {
   function undo() {
     const previous = votes.at(-1)
     if (!previous) return
-    const result = changeProfile((state) => undoVote(state, previous.build))
+    const result = changeProfile((state) =>
+      undoVote(state, previous.build, (build) => liveBuilds.find((item) => item.id === build.id) ?? enrich(build)),
+    )
     if (result.votes.some((vote) => vote.build.id === previous.build.id)) {
       announce('Allow this card in Filters and Sources before undoing')
       return

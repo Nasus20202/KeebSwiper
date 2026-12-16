@@ -431,6 +431,20 @@ describe('the deck', () => {
     expect(undoVote(profile, builds[0])).toMatchObject({ votes: [], deck: { active: builds[0] } })
   })
 
+  it('keeps the vote when a newly known layout would hide the restored card', () => {
+    const profile = readProfile({ getItem: () => null })
+    const vote = { build: { ...builds[0], layout: undefined }, reaction: 'superLike' }
+    profile.votes = [vote]
+    const resolve = (build) => ({ ...build, layout: 'TKL' })
+    profile.filters.exclude.layout = ['TKL']
+    expect(undoVote(profile, vote.build, resolve)).toBe(profile)
+    profile.filters.exclude.layout = []
+    expect(undoVote(profile, vote.build, resolve)).toMatchObject({
+      votes: [],
+      deck: { active: { id: vote.build.id, layout: 'TKL' } },
+    })
+  })
+
   it('filters both properties of silent linear switches and excludes static galleries from playable media', () => {
     const build = parseRedditPosts(
       listing([
