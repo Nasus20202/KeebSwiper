@@ -862,16 +862,24 @@ export function catalogDiscoveryFeed(feeds: Feed[]): Feed {
   }
 }
 
+const pagingTargets = ['search', 'base', 'catalog'] as const
+export type PagingTarget = (typeof pagingTargets)[number]
+
 export function pagingTarget(
   deckCount: number,
   manualResultCount: number | undefined,
   base: Feed,
   search: Feed,
   catalog?: Feed,
+  lastTarget?: PagingTarget,
 ) {
-  if (search.more && (deckCount <= 1 || manualResultCount === 0)) return 'search'
-  if (catalog?.more && deckCount <= 1) return 'catalog'
-  if (base.more && deckCount <= 1) return 'base'
+  if (deckCount > 1) return search.more && manualResultCount === 0 ? 'search' : undefined
+  const continuations = { search: search.more, base: base.more, catalog: catalog?.more }
+  const lastIndex = lastTarget ? pagingTargets.indexOf(lastTarget) : -1
+  for (let offset = 1; offset <= pagingTargets.length; offset++) {
+    const target = pagingTargets[(lastIndex + offset) % pagingTargets.length]
+    if (continuations[target]) return target
+  }
 }
 
 export function learnedQuery(affinities: Affinity[] = []) {

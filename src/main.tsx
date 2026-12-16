@@ -31,6 +31,7 @@ import {
   manualSearchResults,
   mixBuilds,
   pagingTarget,
+  type PagingTarget,
   sourceIncludesBuild,
   type Feed,
   type SourcesConfig,
@@ -64,7 +65,7 @@ function App() {
   const [manualQuery, setManualQuery] = useState('')
   const [searchLoading, setSearchLoading] = useState(false)
   const [paging, setPaging] = useState(false)
-  const [pages, setPages] = useState(0)
+  const [pagination, setPagination] = useState<{ count: number; lastTarget?: PagingTarget }>({ count: 0 })
   const [loading, setLoading] = useState(true)
   const [refresh, setRefresh] = useState(0)
   const [model, setModel] = useState<Profile>()
@@ -292,9 +293,9 @@ function App() {
   }, [current, activeCardId, catalogLoading])
 
   useEffect(() => {
-    setPages(0)
+    setPagination({ count: 0 })
   }, [sourceSettings, refresh, query])
-  const target = pagingTarget(deck.length, manualResults?.length, feed, searchFeed, discovered)
+  const target = pagingTarget(deck.length, manualResults?.length, feed, searchFeed, discovered, pagination.lastTarget)
   const nextPage =
     target === 'search'
       ? searchFeed.more
@@ -304,7 +305,7 @@ function App() {
           ? feed.more
           : undefined
   useEffect(() => {
-    if (!nextPage || pages >= 4 || loading || searchLoading) return
+    if (!nextPage || pagination.count >= 4 || loading || searchLoading) return
     let stale = false
     setPaging(true)
     const applyPage = target === 'search' ? setSearchFeed : target === 'catalog' ? setDiscovered : setFeed
@@ -321,7 +322,7 @@ function App() {
               }
             : previous,
         )
-        setPages((count) => count + 1)
+        setPagination(({ count }) => ({ count: count + 1, lastTarget: target }))
       })
       .finally(() => {
         if (!stale) setPaging(false)
@@ -330,7 +331,7 @@ function App() {
       stale = true
       setPaging(false)
     }
-  }, [nextPage, target, loading, searchLoading, pages])
+  }, [nextPage, target, loading, searchLoading, pagination.count])
 
   useLayoutEffect(() => {
     const element = main.current

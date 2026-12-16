@@ -141,6 +141,21 @@ describe('concrete keyboard discovery', () => {
     expect(markup).toContain('Swipe only shows posts and videos that name a specific keyboard.')
     expect(markup).not.toContain(generic.name)
   })
+
+  it.each([
+    [false, ['base', 'catalog', 'base', 'catalog']],
+    [true, ['search', 'base', 'catalog', 'search']],
+  ])('shares the low-deck paging budget with search available: %s', (hasSearch, expected) => {
+    const empty = { builds: [], notes: {} }
+    const feed = { ...empty, more: async () => feed }
+    const targets = []
+    let lastTarget
+    for (let page = 0; page < 4; page++) {
+      lastTarget = pagingTarget(0, undefined, feed, hasSearch ? feed : empty, feed, lastTarget)
+      targets.push(lastTarget)
+    }
+    expect(targets).toEqual(expected)
+  })
 })
 
 describe('Swipe card zones', () => {
