@@ -2,6 +2,8 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { browseCatalog, CatalogBrowser } from '../src/CatalogBrowser'
+import { parseKeyboarDB, parseKeyLabDB } from '../src/catalog'
+import { money } from '../src/domain'
 import { Detail } from '../src/Panels'
 import { rateCatalogItem, readProfile } from '../src/persistence'
 
@@ -70,6 +72,26 @@ describe('catalog browser', () => {
     )
     expect(browser).toContain('Use the desktop or mobile app.')
     expect(browser).not.toContain('Search catalog')
+  })
+
+  it('compares unrounded prices from both databases against the budget', () => {
+    const keyboards = parseKeyboarDB(
+      '<script type="application/json" id="kb-data">[{"id":"fixture","n":"Fixture","p":120.49}]</script>',
+    )
+    const keylab = parseKeyLabDB(
+      {
+        keyboards: [
+          { id: 'fixture', name: 'Fixture', keyboard_vendors: [{ price_currency: 'USD', price_amount: '120.49' }] },
+        ],
+      },
+      'keyboards',
+      1,
+    )
+    expect(keyboards[0].price).toBe(120.49)
+    expect(keylab.items[0].price).toBe(120.49)
+    expect(browseCatalog([...keyboards, ...keylab.items], 'keyboard', '', { maxPrice: 120 })).toEqual([])
+    expect(browseCatalog([...keyboards, ...keylab.items], 'keyboard', '', { maxPrice: 120.49 })).toHaveLength(2)
+    expect(money(keyboards[0].price)).toBe('$120')
   })
 
   it('stores one updatable preference vote without changing the swipe deck', () => {

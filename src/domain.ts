@@ -87,7 +87,7 @@ export function matches(build: Omit<Build, 'source'>, filters: Filters) {
   })
 }
 
-export const money = (price: number) => `$${price.toLocaleString('en-US')}`
+export const money = (price: number) => `$${Math.round(price).toLocaleString('en-US')}`
 
 export function specs(build: Build) {
   return [

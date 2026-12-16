@@ -63,7 +63,7 @@ function material(value: unknown) {
 
 function usd(value: unknown) {
   const parsed = typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN
-  return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : undefined
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
 }
 
 export function parseKeyboarDB(html: string): CatalogItem[] {
@@ -149,7 +149,7 @@ export function parseKeyLabDB(payload: unknown, endpoint: 'keyboards' | 'switche
 function cached(key: string, refresh: (last?: Cache) => Promise<Omit<Cache, 'expires'>>) {
   const existing = pending.get(key)
   if (existing) return existing
-  const storageKey = 'keebswiper.catalog.v1.' + key
+  const storageKey = 'keebswiper.catalog.v2.' + key
   let last: Cache | undefined
   try {
     const stored = JSON.parse(localStorage.getItem(storageKey) || 'null')
