@@ -55,6 +55,17 @@ it('offers removal for saved builds that are no longer suggestions', () => {
   expect(html).toContain('aria-label="Remove 75% board from saved builds"')
 })
 
+it('places the labeled search input and submit button in the same row', () => {
+  const html = renderToStaticMarkup(
+    createElement(Suggestions, { available: [], saved: [], query: 'keyboard', searchNotes: {} }),
+  )
+  expect(html).toContain('<label for="keyboard-search">Search for keyboards</label>')
+  expect(html).toMatch(
+    /<div class="keyboard-search-row"><input[^>]+id="keyboard-search"[^>]+><button[^>]+type="submit">Search<\/button><\/div>/,
+  )
+  expect(html).toContain('Clear search')
+})
+
 beforeAll(() => {
   const bytes = readFileSync(new URL('../src/engine/generated/keeb_engine_bg.wasm', import.meta.url))
   initSync({ module: bytes })

@@ -660,6 +660,24 @@ input[type='range'] {
   background: var(--bg);
   color: inherit;
 }
+.keyboard-search {
+  display: grid;
+  gap: 7px;
+  justify-items: start;
+}
+.keyboard-search label:not(.switch-row),
+.keyboard-search > small {
+  margin-top: 0;
+}
+.keyboard-search-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 7px;
+}
+.keyboard-search-row input {
+  min-width: 0;
+}
 .filter-dock {
   position: sticky;
   bottom: 0;

@@ -353,38 +353,37 @@ export function Suggestions({
           : 'Swipe to personalize this list, or search for a keyboard.'}
       </p>
       <form
-        className="filter-group source-group"
+        className="filter-group source-group keyboard-search"
         onSubmit={(event) => {
           event.preventDefault()
           search(draft.trim())
         }}
       >
-        <label>
-          Search for keyboards
+        <label htmlFor="keyboard-search">Search for keyboards</label>
+        <div className="keyboard-search-row">
           <input
+            id="keyboard-search"
             type="search"
             maxLength={160}
             value={draft}
             onChange={(event) => setDraft(event.currentTarget.value)}
           />
-        </label>
-        <div className="button-row">
           <button className="button primary" type="submit">
             Search
           </button>
-          {query && (
-            <button
-              className="button secondary"
-              type="button"
-              onClick={() => {
-                setDraft('')
-                search('')
-              }}
-            >
-              Clear search
-            </button>
-          )}
         </div>
+        {query && (
+          <button
+            className="button secondary"
+            type="button"
+            onClick={() => {
+              setDraft('')
+              search('')
+            }}
+          >
+            Clear search
+          </button>
+        )}
         {(query || learned) && (
           <small role="status">
             {searching
