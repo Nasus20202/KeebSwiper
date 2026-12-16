@@ -1,5 +1,9 @@
 # Discovery
 
+## Purpose
+
+Discover live keyboard builds and let users browse, filter, and react to them.
+
 ## Requirements
 
 ### Requirement: Swipe interactions
@@ -25,6 +29,15 @@ The deck SHALL use runtime discovery from enabled Reddit communities and YouTube
 - **WHEN** an enabled listing cannot be fetched
 - **THEN** the app reports the failure in Profile → Sources, keeps other sources usable, and does not fabricate post details.
 
+### Requirement: Catalog-driven searches
+
+The native app SHALL use cached keyboard model names to discover posts and videos from the enabled Reddit and YouTube sources.
+
+#### Scenario: Explore preferred and unfamiliar models
+
+- **WHEN** a native catalog is available
+- **THEN** the app can search for a model weighted by the user's affinities and for a randomly selected model, and mixes the returned posts and clips into the live deck without duplicating cards.
+
 ### Requirement: Filtering and media
 
 The app SHALL support excluding traits, limiting the maximum price, and restricting discovery to cards with playable media.
@@ -33,3 +46,12 @@ The app SHALL support excluding traits, limiting the maximum price, and restrict
 
 - **WHEN** a card with a playable sound preview is shown and autoplay is enabled
 - **THEN** the app attempts playback and provides a manual control when the platform requires interaction.
+
+### Requirement: Discovery settings entry point
+
+The app SHALL offer access to the discovery filter panel through the header's Discovery settings control and SHALL NOT duplicate it in the bottom navigation.
+
+#### Scenario: Change discovery filters
+
+- **WHEN** the user selects Discovery settings in the header
+- **THEN** the app opens the discovery filter panel, and applying the filters returns to Swipe.

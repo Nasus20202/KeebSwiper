@@ -3,3 +3,4 @@ schema: spec-driven
 context: |
   KeebSwiper is local-first. The same React app and Rust/WASM recommendation engine run in Tauri and a static web build.
   There is no KeebSwiper backend, account, or cross-device synchronization.
+skillsScope: project
