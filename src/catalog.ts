@@ -1,0 +1,306 @@
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import { matches, type Build, type Filters, type Recommendation } from './domain'
+
+export type CatalogItem = Omit<Build, 'source'> & {
+  kind: 'keyboard' | 'switch'
+  aliases?: string[]
+}
+
+export function filterCatalog(items: CatalogItem[], filters: Filters) {
+  const catalogFilters = { ...filters, soundOnly: false }
+  return items.filter((item) => matches(item, catalogFilters))
+}
+
+const keyboardb = 'https://keyboardb.com/keyboards'
+const keylabdb = 'https://www.keylabdb.com'
+const day = 24 * 60 * 60 * 1000
+type Row = Record<string, unknown>
+type Cache = { items: CatalogItem[]; expires: number; next?: number }
+const pending = new Map<string, Promise<CatalogItem[]>>()
+
+function row(value: unknown): Row {
+  return value && typeof value === 'object' ? (value as Row) : {}
+}
+
+function rows(value: unknown) {
+  return Array.isArray(value) ? value.map(row) : []
+}
+
+function spec(value: unknown) {
+  const text = typeof value === 'string' ? value.trim() : ''
+  return text && !/^(?:[-–—/]|n\/a|not listed|unknown|other)$/i.test(text) ? text : undefined
+}
+
+function measurement(value: unknown, unit: unknown, expected: string[]) {
+  const number = typeof value === 'string' || typeof value === 'number' ? Number(value) : NaN
+  return number > 0 && Number.isFinite(number) && typeof unit === 'string' && expected.includes(unit)
+    ? number + ' ' + (unit === 'g' ? 'gf' : unit)
+    : undefined
+}
+
+function layout(value: unknown) {
+  const text = spec(value)
+  if (!text) return
+  if (/^(?:100%|full|full[- ]?size)$/i.test(text)) return 'Full-size'
+  if (/^(?:tenkeyless|tkl)$/i.test(text)) return 'TKL'
+  return (
+    (
+      {
+        FortyPercent: '40%',
+        SixtyPercent: '60%',
+        SixtyFivePercent: '65%',
+        SeventyFivePercent: '75%',
+        NinetySixPercent: '96%',
+      } as Record<string, string>
+    )[text] ?? text
+  )
+}
+
+function material(value: unknown) {
+  const text = spec(value)
+  return text && (/^alumini?um$/i.test(text) ? 'Aluminum' : text[0].toUpperCase() + text.slice(1))
+}
+
+function usd(value: unknown) {
+  const parsed = typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN
+  return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : undefined
+}
+
+export function parseKeyboarDB(html: string): CatalogItem[] {
+  const data = html.match(/<script\s+type="application\/json"\s+id="kb-data">([\s\S]*?)<\/script>/)?.[1]
+  if (!data) return []
+  return rows(JSON.parse(data)).flatMap((entry) => {
+    const slug = spec(entry.id)
+    const name = spec(entry.n)
+    if (!name || !slug || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return []
+    return [
+      {
+        id: 'keyboardb:' + slug,
+        kind: 'keyboard',
+        credit: 'KeyboarDB',
+        url: keyboardb + '/' + slug,
+        name,
+        board: name,
+        layout: layout(entry.ls),
+        caseMaterial: material(entry.cm),
+        switchType: spec(entry.sw),
+        price: usd(entry.p),
+      },
+    ]
+  })
+}
+
+export function parseKeyLabDB(payload: unknown, endpoint: 'keyboards' | 'switches', page: number) {
+  const data = row(payload)
+  const pagination = row(data.pagination)
+  const count = typeof pagination.totalPages === 'number' ? Math.min(pagination.totalPages, 500) : 1
+  const next = count > page ? page + 1 : 1
+  const items = rows(data[endpoint]).flatMap<CatalogItem>((entry) => {
+    const identifier = spec(entry.id)
+    const name = spec(entry.name)
+    if (!identifier || !name || !/^[a-z0-9-]+$/i.test(identifier)) return []
+    const common = {
+      id: 'keylabdb:' + endpoint + ':' + identifier,
+      credit: 'KeyLabDB',
+      url: keylabdb + '/en/' + endpoint,
+      name,
+    }
+    if (endpoint === 'switches') {
+      return [
+        {
+          ...common,
+          kind: 'switch',
+          switches: name,
+          switchType: spec(entry.switch_type),
+          switchTypes: entry.silent === 'Yes' ? ['Silent'] : undefined,
+          switchForce: measurement(entry.actuation_force, entry.actuation_force_unit, ['gf', 'g', 'cN']),
+          switchTravel: measurement(entry.total_travel, entry.total_travel_unit, ['mm']),
+          sound: spec(entry.sound),
+        },
+      ]
+    }
+    const stock = row(entry.default_switch)
+    const maker = spec(entry.manufacturer)
+    const model = spec(entry.model)
+    const prices = rows(entry.keyboard_vendors)
+      .filter((vendor) => vendor.price_currency === 'USD')
+      .flatMap((vendor) => usd(vendor.price_amount) ?? [])
+    return [
+      {
+        ...common,
+        kind: 'keyboard',
+        aliases: maker && model ? [maker + ' ' + model] : undefined,
+        board: name,
+        layout: layout(entry.layout),
+        caseMaterial: material(entry.case_material),
+        mount: spec(entry.mount_type),
+        plate: material(entry.plate_material),
+        switches: spec(stock.name),
+        switchType: spec(stock.switch_type),
+        keycapMaterial: spec(entry.keycap_material),
+        keycapProfile: spec(entry.keycap_profile),
+        price: prices.length ? Math.min(...prices) : undefined,
+      },
+    ]
+  })
+  return { items, next }
+}
+
+function cached(key: string, refresh: (last?: Cache) => Promise<Omit<Cache, 'expires'>>) {
+  const existing = pending.get(key)
+  if (existing) return existing
+  const storageKey = 'keebswiper.catalog.v1.' + key
+  let last: Cache | undefined
+  try {
+    const stored = JSON.parse(localStorage.getItem(storageKey) || 'null')
+    if (Array.isArray(stored?.items)) last = stored
+  } catch {
+    // Private storage can be unavailable.
+  }
+  if (last && Date.now() < last.expires) return Promise.resolve(last.items)
+  const store = (value: Cache) => {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(value))
+    } catch {
+      // Discovery still works without persistent storage.
+    }
+    return value.items
+  }
+  const request = refresh(last)
+    .then((result) => store({ ...result, expires: Date.now() + day }))
+    .catch(() => store({ items: last?.items ?? [], next: last?.next, expires: Date.now() + 10 * 60 * 1000 }))
+    .finally(() => pending.delete(key))
+  pending.set(key, request)
+  return request
+}
+
+export async function loadCatalog(): Promise<CatalogItem[]> {
+  if (!isTauri()) return []
+  const request = (url: string) => invoke<string>('source_request', { url })
+  const keylabPage = (endpoint: 'keyboards' | 'switches') =>
+    cached('keylabdb-' + endpoint, async (last) => {
+      const page = last?.next ?? 1
+      const url = `${keylabdb}/api/${endpoint}?page=${page}&limit=20&sortBy=created_at&sortOrder=desc`
+      const result = parseKeyLabDB(JSON.parse(await request(url)), endpoint, page)
+      if (!result.items.length) throw new Error('Empty KeyLabDB catalog page')
+      const merged = new Map([...(last?.items ?? []), ...result.items].map((item) => [item.id, item]))
+      return { items: [...merged.values()].slice(-300), next: result.next }
+    })
+  const groups = await Promise.all([
+    cached('keyboardb', async () => {
+      const items = parseKeyboarDB(await request(keyboardb))
+      if (!items.length) throw new Error('Empty KeyboarDB catalog')
+      return { items }
+    }),
+    keylabPage('keyboards'),
+    keylabPage('switches'),
+  ])
+  return groups.flat()
+}
+
+function normalize(value: string) {
+  return value
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .replace(/\btenkeyless\b/g, 'tkl')
+    .replace(/\bfullsize\b/g, 'full size')
+}
+
+function indexItems(items: CatalogItem[], kind: CatalogItem['kind']) {
+  const records = new Map<string, Set<CatalogItem>>()
+  for (const item of items) {
+    if (item.kind !== kind) continue
+    for (const name of [item.name, ...(item.aliases ?? [])]) {
+      const key = normalize(name)
+      if (!key.includes(' ')) continue
+      const group = records.get(key) ?? new Set<CatalogItem>()
+      group.add(item)
+      records.set(key, group)
+    }
+  }
+  return records
+}
+
+function unambiguous(items?: Set<CatalogItem>) {
+  if (!items || new Set([...items].map((item) => item.credit)).size !== items.size) return []
+  return [...items]
+}
+
+const boardFields = [
+  'layout',
+  'caseMaterial',
+  'mount',
+  'plate',
+  'stabilizers',
+  'keycapMaterial',
+  'keycapProfile',
+] as const
+const switchFields = ['switchType', 'switchForce', 'switchTravel', 'sound'] as const
+
+export function catalogEnricher(items: CatalogItem[]) {
+  const boards = indexItems(items, 'keyboard')
+  const switches = indexItems(items, 'switch')
+  return (build: Build): Build => {
+    const fromText = (text: string, index: Map<string, Set<CatalogItem>>) => {
+      const padded = ' ' + normalize(text) + ' '
+      const names = [...index.keys()].filter((name) => padded.includes(' ' + name + ' '))
+      const longest = names.filter(
+        (name) => !names.some((other) => name !== other && (' ' + other + ' ').includes(' ' + name + ' ')),
+      )
+      return longest.length === 1 ? unambiguous(index.get(longest[0])) : []
+    }
+    const title = build.name.split(/\b(?:from|replaced|replacing)\s+my\s+old\s+/i)[0]
+    const board = build.board ? unambiguous(boards.get(normalize(build.board))) : fromText(title, boards)
+    const names = build.switches?.split(/[|;,]/) ?? []
+    const part =
+      names.length === 1
+        ? unambiguous(switches.get(normalize(names[0].replace(/\s+\((?:linear|tactile|clicky|silent)\)$/i, ''))))
+        : names.length
+          ? []
+          : fromText([build.name, build.blurb, build.flair].filter(Boolean).join('\n'), switches)
+    if (!board.length && !part.length) return build
+    const enriched = { ...build }
+    const links = new Map((build.databaseLinks ?? []).map((link) => [link.url, link]))
+    const fill = (
+      records: CatalogItem[],
+      fields: readonly ((typeof boardFields)[number] | (typeof switchFields)[number])[],
+    ) => {
+      for (const field of fields) {
+        if (enriched[field] != null) continue
+        const candidates = records.filter((record) => record[field])
+        if (new Set(candidates.map((record) => normalize(record[field]!))).size === 1) {
+          enriched[field] = candidates[0][field]
+          for (const { url, credit } of candidates) links.set(url, { url, label: credit })
+        }
+      }
+    }
+    if (!enriched.board && board.length) {
+      enriched.board = board[0].name
+      for (const { url, credit } of board) links.set(url, { url, label: credit })
+    }
+    if (!enriched.switches && part.length) {
+      enriched.switches = part[0].name
+      for (const { url, credit } of part) links.set(url, { url, label: credit })
+    }
+    fill(board, boardFields)
+    fill(part, switchFields)
+    if (links.size) enriched.databaseLinks = [...links.values()]
+    return enriched
+  }
+}
+
+export function discoveryNames(items: CatalogItem[], ranked: Recommendation[], random = Math.random) {
+  const byId = new Map(items.filter((item) => item.kind === 'keyboard').map((item) => [item.id, item.name]))
+  const rated = ranked.filter((item) => item.reasons.length && byId.has(item.id)).slice(0, 8)
+  const weights = rated.map((item) => Math.exp(8 * item.score))
+  let pick = random() * weights.reduce((sum, weight) => sum + weight, 0)
+  const index = weights.findIndex((weight) => (pick -= weight) < 0)
+  const preferred = index < 0 ? undefined : byId.get(rated[index].id)
+  const remaining = [
+    ...new Map([...byId.values()].filter((name) => name !== preferred).map((name) => [normalize(name), name])).values(),
+  ]
+  const exploratory = remaining[Math.floor(random() * remaining.length)]
+  return [preferred, exploratory].filter((name): name is string => Boolean(name))
+}

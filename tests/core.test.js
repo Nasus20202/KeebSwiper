@@ -4,6 +4,7 @@ import * as tauri from '@tauri-apps/api/core'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Deck } from '../src/Deck'
+import { catalogEnricher, discoveryNames, filterCatalog, parseKeyboarDB, parseKeyLabDB } from '../src/catalog'
 import { defaultFilters, matches } from '../src/domain'
 import { initSync } from '../src/engine/generated/keeb_engine.js'
 import { learn } from '../src/engine/model'
@@ -16,6 +17,7 @@ import {
   defaultSources,
   fetchFeed,
   learnedQuery,
+  mixBuilds,
   pagingTarget,
   parseRedditPosts,
   parseYouTubeShorts,
@@ -49,6 +51,94 @@ const post = (id, data = {}) => ({
   title: 'Keyboard',
   permalink: '/r/CustomKeyboards/comments/' + id + '/',
   ...data,
+})
+
+it('retains channel descriptions and specs when a catalog query returns the same clip first', () => {
+  const catalogClip = {
+    ...builds[2],
+    media: {
+      type: 'embed',
+      url: 'https://www.youtube-nocookie.com/embed/abcdefghijk',
+      thumbnail: 'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg',
+    },
+  }
+  const channelClip = {
+    ...builds[2],
+    credit: '@FixtureChannel',
+    blurb: 'Board: Keychron Q1 HE | Mount: Gasket',
+    board: 'Keychron Q1 HE',
+    mount: 'Gasket',
+    media: { type: 'embed', url: catalogClip.media.url },
+  }
+  expect(mixBuilds([catalogClip, builds[0]], [channelClip])).toEqual([
+    { ...channelClip, media: catalogClip.media },
+    builds[0],
+  ])
+})
+
+it('excludes over-budget and filtered layouts before ranking catalog candidates', () => {
+  const filters = defaultFilters()
+  filters.max = 150
+  filters.exclude.layout = ['TKL']
+  const catalog = [
+    { ...builds[0], kind: 'keyboard' },
+    { ...builds[1], kind: 'keyboard', price: 200 },
+    { ...builds[2], kind: 'keyboard', price: 100 },
+  ]
+  expect(filterCatalog(catalog, filters).map((item) => item.id)).toEqual([builds[0].id])
+})
+
+it('keeps database keyboard and switch suggestions without playable media when video previews are required', () => {
+  const filters = { ...defaultFilters(), soundOnly: true }
+  const catalog = [
+    { ...builds[0], kind: 'keyboard', media: undefined },
+    { ...builds[1], kind: 'switch', media: undefined },
+  ]
+  expect(filterCatalog(catalog, filters)).toEqual(catalog)
+  expect(catalog.some((item) => matches(item, filters))).toBe(false)
+})
+
+it('correlates keyboards and switches from public listings and sanitized KeyLabDB responses', () => {
+  const payload = (kind) =>
+    JSON.parse(readFileSync(new URL(`./fixtures/keylabdb-${kind}.json`, import.meta.url), 'utf8'))
+  const keyboards = parseKeyLabDB(payload('keyboards'), 'keyboards', 1)
+  const switches = parseKeyLabDB(payload('switches'), 'switches', 1)
+  const keyboardb = parseKeyboarDB(
+    '<script type="application/json" id="kb-data">[{"id":"keychron-q1-he","n":"Keychron Q1 HE","ls":"75%","cm":"aluminium","p":239.99}]</script>',
+  )
+  expect(keyboards.next).toBe(2)
+  const catalog = [...keyboards.items, ...switches.items, ...keyboardb]
+  const enrich = catalogEnricher(catalog)
+  const result = enrich({
+    ...builds[0],
+    name: 'KBDfans Class60 V2 sound test',
+    switches: 'Wingtree Nezuko Light (Tactile)',
+  })
+  expect(result).toMatchObject({
+    board: 'Class60 V2',
+    layout: '75%',
+    mount: 'Top',
+    switchForce: '38 gf',
+    switchTravel: '4 mm',
+    databaseLinks: [
+      { label: 'KeyLabDB', url: 'https://www.keylabdb.com/en/keyboards' },
+      { label: 'KeyLabDB', url: 'https://www.keylabdb.com/en/switches' },
+    ],
+  })
+  expect(enrich({ ...builds[0], board: 'Keychron Q1', name: 'Keychron Q1 HE' }).caseMaterial).toBeUndefined()
+  expect(enrich({ ...builds[0], name: 'Comparing Keychron Q1 HE with Class60 V2' }).board).toBeUndefined()
+  const incidental = { ...builds[0], name: 'My new board', blurb: 'I upgraded from my old Keychron Q1 HE.' }
+  expect(enrich(incidental)).toBe(incidental)
+  const titleMention = { ...builds[0], name: 'I upgraded from my old Keychron Q1 HE' }
+  expect(enrich(titleMention)).toBe(titleMention)
+  expect(enrich({ ...builds[0], name: 'I replaced my old Keychron Q1 HE' }).board).toBeUndefined()
+  expect(enrich({ ...builds[0], name: 'Replacing the switches in my Class60 V2' }).board).toBe('Class60 V2')
+  expect(enrich({ ...builds[0], name: 'Replacing the keycaps on my Class60 V2' }).board).toBe('Class60 V2')
+  expect(enrich({ ...incidental, board: 'Keychron Q1 HE' }).caseMaterial).toBe('Aluminum')
+  expect(discoveryNames(catalog, [{ id: keyboardb[0].id, score: 0.7, reasons: ['Layout · 75%'] }], () => 0)).toEqual([
+    'Keychron Q1 HE',
+    'Class60 V2',
+  ])
 })
 
 it.each([true, false])('renders YouTube playback for isTauri=%s', (native) => {
@@ -352,6 +442,20 @@ describe('the deck', () => {
     expect(undoVote(profile, builds[0])).toBe(profile)
     profile.filters.max = 150
     expect(undoVote(profile, builds[0])).toMatchObject({ votes: [], deck: { active: builds[0] } })
+  })
+
+  it('keeps the vote when a newly known layout would hide the restored card', () => {
+    const profile = readProfile({ getItem: () => null })
+    const vote = { build: { ...builds[0], layout: undefined }, reaction: 'superLike' }
+    profile.votes = [vote]
+    const resolve = (build) => ({ ...build, layout: 'TKL' })
+    profile.filters.exclude.layout = ['TKL']
+    expect(undoVote(profile, vote.build, resolve)).toBe(profile)
+    profile.filters.exclude.layout = []
+    expect(undoVote(profile, vote.build, resolve)).toMatchObject({
+      votes: [],
+      deck: { active: { id: vote.build.id, layout: 'TKL' } },
+    })
   })
 
   it('filters both properties of silent linear switches and excludes static galleries from playable media', () => {
