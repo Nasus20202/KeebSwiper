@@ -312,7 +312,7 @@ export function Likes({ votes, open }: { votes: Vote[]; open: (build: Build) => 
 export function Suggestions({
   model,
   modelError,
-  voted,
+  votedIds,
   saved,
   available,
   save,
@@ -327,7 +327,7 @@ export function Suggestions({
 }: {
   model?: Profile
   modelError: boolean
-  voted: boolean
+  votedIds: ReadonlySet<string>
   saved: Build[]
   available: Build[]
   save: (build: Build) => void
@@ -341,9 +341,11 @@ export function Suggestions({
   openSources: () => void
 }) {
   const [draft, setDraft] = useState(query)
+  const voted = votedIds.size > 0
   const results =
     model?.recommendations
       .flatMap((rec) => {
+        if (!query && votedIds.has(rec.id)) return []
         const build = available.find((item) => item.id === rec.id)
         return build ? [{ build, rec }] : []
       })
