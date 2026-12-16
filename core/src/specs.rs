@@ -105,10 +105,11 @@ fn build_price(text: &str) -> Option<u32> {
     static STANDALONE_PRICE: LazyLock<Regex> = price_pattern!(r"^[\t >*-]*(?:price|cost)\b");
     static COMPONENT_QUALIFIER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r"(?i)^[\t ,;:(-]*(?:(?:for|on)[\t ]+(?:the[\t ]+)?)?(?:switch(?:es)?|(?:GMK[\t ]+)?keycaps?|GMK[\t ]+set|stabilizers?|stabs|plates?|cases?|PCBs?)\b",
+            r"(?i)^[\t :(-]*(?:(?:for|on)\b.*?\b)?(?:switch(?:es)?|(?:GMK[\t ]+)?keycaps?|GMK[\t ]+set|stabilizers?|stabs|plates?|cases?|PCBs?)\b",
         )
         .unwrap()
     });
+    const OTHER_CURRENCIES: &str = "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX UYU UZS VES VND VUV WST XAF XCD XCG XOF XPF YER ZAR ZMW ZWG";
 
     [&*EXPLICIT_TOTAL, &*STANDALONE_PRICE]
         .into_iter()
@@ -117,8 +118,21 @@ fn build_price(text: &str) -> Option<u32> {
             if m.name("dollar").is_none() && m.name("usd").is_none() {
                 return None;
             }
-            let suffix = &text[m.name("amount")?.end()..];
-            if COMPONENT_QUALIFIER.is_match(suffix) {
+            let suffix = text[m.name("amount")?.end()..]
+                .split([',', ';', '\n', '\r'])
+                .next()?;
+            let next_word = suffix
+                .trim_start()
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .next()?;
+            if COMPONENT_QUALIFIER.is_match(suffix)
+                || OTHER_CURRENCIES
+                    .split_ascii_whitespace()
+                    .any(|code| code == next_word)
+                || ["AUD", "CAD", "EUR", "GBP", "HKD", "JPY", "NZD", "SGD"]
+                    .iter()
+                    .any(|code| code.eq_ignore_ascii_case(next_word))
+            {
                 return None;
             }
             m.name("whole")?.as_str().replace(',', "").parse().ok()
@@ -305,6 +319,7 @@ mod tests {
             "GMK set $140, switches $40; total $480.",
             "Price: $40\nGMK set $140 total $480",
             "GMK set $140; total: 480 USD",
+            "Build cost: $480, switches: Gateron Oil Kings",
         ] {
             let post = PostText {
                 description: description.into(),
@@ -320,6 +335,7 @@ mod tests {
             "Price: $480 including shipping",
             "Build cost: 480USD",
             "Price: 480USD including shipping",
+            "Price: $480 all in",
         ] {
             let post = PostText {
                 description: description.into(),
@@ -337,6 +353,11 @@ mod tests {
             "daughter board price $40",
             "Price: $40 (switches)",
             "Price: 40USD for the switches",
+            "Price: $40 for 70 switches",
+            "Price: $480 CAD",
+            "Price: $480 aud",
+            "Build cost: $480 EUR including shipping",
+            "Total: $480 GBP",
             "Build cost: 480",
         ] {
             let post = PostText {
