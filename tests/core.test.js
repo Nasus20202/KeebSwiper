@@ -17,6 +17,7 @@ import {
   defaultSources,
   fetchFeed,
   learnedQuery,
+  mixBuilds,
   pagingTarget,
   parseRedditPosts,
   parseYouTubeShorts,
@@ -50,6 +51,29 @@ const post = (id, data = {}) => ({
   title: 'Keyboard',
   permalink: '/r/CustomKeyboards/comments/' + id + '/',
   ...data,
+})
+
+it('retains channel descriptions and specs when a catalog query returns the same clip first', () => {
+  const catalogClip = {
+    ...builds[2],
+    media: {
+      type: 'embed',
+      url: 'https://www.youtube-nocookie.com/embed/abcdefghijk',
+      thumbnail: 'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg',
+    },
+  }
+  const channelClip = {
+    ...builds[2],
+    credit: '@FixtureChannel',
+    blurb: 'Board: Keychron Q1 HE | Mount: Gasket',
+    board: 'Keychron Q1 HE',
+    mount: 'Gasket',
+    media: { type: 'embed', url: catalogClip.media.url },
+  }
+  expect(mixBuilds([catalogClip, builds[0]], [channelClip])).toEqual([
+    { ...channelClip, media: catalogClip.media },
+    builds[0],
+  ])
 })
 
 it('excludes over-budget and filtered layouts before ranking catalog candidates', () => {

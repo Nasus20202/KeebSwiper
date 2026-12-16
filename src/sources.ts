@@ -1,5 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import { SOURCES, type Affinity, type Build, type Media, type SocialSource } from './domain'
+import { SOURCES, specs, type Affinity, type Build, type Media, type SocialSource } from './domain'
 import { extractSpecs } from './engine/model'
 
 interface SourceConfig {
@@ -434,19 +434,36 @@ async function youtube(
   }
 }
 
+function mergeDuplicate(first: Build, second: Build): Build {
+  const richness = (build: Build) => specs(build).filter(([, value]) => value).length
+  const longerDescription = (second.blurb?.length ?? 0) > (first.blurb?.length ?? 0) ? second : first
+  const difference = richness(second) - richness(first)
+  const preferred = difference > 0 ? second : difference < 0 ? first : longerDescription
+  const other = preferred === first ? second : first
+  const defined = Object.fromEntries(
+    Object.entries(preferred).filter(
+      ([, value]) => value != null && value !== '' && (!Array.isArray(value) || value.length),
+    ),
+  )
+  const result: Build = { ...other, ...defined, blurb: longerDescription.blurb }
+  if (first.redditFeed) result.redditFeed = first.redditFeed
+  if (result.media?.type === 'embed' && other.media?.type === 'embed' && !result.media.thumbnail) {
+    result.media = { ...result.media, thumbnail: other.media.thumbnail }
+  }
+  return result
+}
+
 export function mixBuilds(...lists: Build[][]): Build[] {
-  const seen = new Set<string>()
-  const builds: Build[] = []
+  const builds = new Map<string, Build>()
   for (let row = 0; row < Math.max(0, ...lists.map((list) => list.length)); row++) {
     for (const list of lists) {
       const build = list[row]
-      if (build && !seen.has(build.id)) {
-        seen.add(build.id)
-        builds.push(build)
-      }
+      if (!build) continue
+      const first = builds.get(build.id)
+      builds.set(build.id, first ? mergeDuplicate(first, build) : build)
     }
   }
-  return builds
+  return [...builds.values()]
 }
 
 export function pagingTarget(deckCount: number, manualResultCount: number | undefined, base: Feed, search: Feed) {
