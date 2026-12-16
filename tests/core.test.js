@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest'
 import * as tauri from '@tauri-apps/api/core'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { Deck } from '../src/Deck'
 import { defaultFilters, matches } from '../src/domain'
 import { initSync } from '../src/engine/generated/keeb_engine.js'
 import { learn } from '../src/engine/model'
@@ -273,6 +274,24 @@ describe('configured sources', () => {
       expect(feed.builds).toEqual([])
       expect(feed.notes.Reddit).toContain('blocked')
       expect(feed.notes['YouTube Shorts']).toContain('unavailable')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('shows separate Reddit and browser YouTube reasons when the deck cannot load', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 403 }))
+    try {
+      const feed = await fetchFeed(defaultSources(), new AbortController().signal)
+      const markup = renderToStaticMarkup(createElement(Deck, { status: Object.values(feed.notes), loading: false }))
+      expect(markup).toContain('<h2>No cards could be loaded</h2>')
+      expect(markup).toContain('<p>Reddit: Requests from this network were blocked.</p>')
+      expect(markup).toContain(
+        '<p>YouTube: Add an API key in Sources to use it in this browser, or use the desktop or mobile app.</p>',
+      )
+      expect(markup).toContain('Open sources')
+      expect(markup).toContain('Refresh')
+      expect(markup).toContain('Search more')
     } finally {
       vi.unstubAllGlobals()
     }

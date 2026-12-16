@@ -155,11 +155,14 @@ function App() {
     deck.find((build) => !profile.deck.seen.includes(build.id)) ??
     deck[0]
   const liveCount = feed.builds.length + searchFeed.builds.length
+  const sourceNotes = Object.values({ ...feed.notes, ...searchFeed.notes })
   const deckStatus = modelError
     ? 'The on-device engine could not start. Reload the app to try again.'
     : liveCount
       ? undefined
-      : Object.values({ ...feed.notes, ...searchFeed.notes }).join(' ') || 'Turn on a source to discover keyboards.'
+      : sourceNotes.length
+        ? sourceNotes
+        : 'Turn on a source to discover keyboards.'
 
   useEffect(() => {
     if (!current || current.id === profile.deck.active?.id) return

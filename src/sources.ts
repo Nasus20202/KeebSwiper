@@ -253,7 +253,7 @@ async function reddit(
   cursors?: Record<string, string>,
 ): Promise<SourceResult> {
   const names = subredditNames(config.Reddit.input).filter((name) => !cursors || Object.hasOwn(cursors, name))
-  if (!names.length) return { builds: [], note: 'Enter a subreddit name in Sources.' }
+  if (!names.length) return { builds: [], note: 'Reddit: Enter a subreddit name in Sources.' }
   const clientId = config.redditClientId.trim()
   let token: string | undefined
   let oauthNote = ''
@@ -288,11 +288,15 @@ async function reddit(
   )
   const errors = results.filter((result) => result.status === 'rejected')
   const note = errors.length
-    ? errors.length + ' Reddit communities blocked or unavailable' + failure(errors[0].reason) + '.'
+    ? builds.length
+      ? 'Reddit: Some communities could not be loaded.'
+      : errors.every(({ reason }) => failure(reason) === ' (HTTP 403)')
+        ? 'Reddit: Requests from this network were blocked.'
+        : 'Reddit: Could not load posts on this network.'
     : builds.length
       ? builds.length + ' Reddit posts loaded.'
-      : 'No eligible Reddit posts found.'
-  return { builds, note: oauthNote + note, cursors: next }
+      : 'Reddit: No matching posts were found.'
+  return { builds, note: (builds.length ? oauthNote : '') + note, cursors: next }
 }
 
 async function youtubeChannel(channel: string, signal: AbortSignal) {
@@ -362,9 +366,9 @@ async function youtube(
           note: builds.length + ' YouTube results; the Data API also returns regular short videos.',
           cursors: typeof page === 'string' && page !== cursors?.page ? { page } : undefined,
         }
-      else note = 'No results from the YouTube Data API. '
+      else note = 'YouTube: No matching videos were found.'
     } catch (error) {
-      note = 'YouTube API unavailable' + failure(error) + '; check your key or quota. '
+      note = 'YouTube: The API is unavailable. Check your key or quota.'
     }
   }
   if (cursors) return search ?? { builds: [], note: note || 'No additional YouTube results.' }
@@ -372,7 +376,9 @@ async function youtube(
     return (
       search ?? {
         builds: [],
-        note: note + 'Use the desktop/mobile app for keyless YouTube, or enter a Data API key in Sources.',
+        note: !key
+          ? 'YouTube: Add an API key in Sources to use it in this browser, or use the desktop or mobile app.'
+          : note || 'YouTube: Enter a search phrase in Sources.',
       }
     )
   const publicSearch =
@@ -391,13 +397,15 @@ async function youtube(
   const results = [...fromChannels, ...fromSearch]
   const builds = results.flatMap((result) => (result.status === 'fulfilled' ? result.value : []))
   const errors = results.filter((result) => result.status === 'rejected')
+  const allBuilds = mixBuilds(builds, search?.builds ?? [])
   return {
-    builds: mixBuilds(builds, search?.builds ?? []),
+    builds: allBuilds,
     cursors: search?.cursors,
-    note:
-      (search?.note ? search.note + ' ' : note) +
-      (builds.length ? builds.length + ' YouTube Shorts loaded. ' : search ? '' : 'No YouTube Shorts found. ') +
-      (errors.length ? 'Some public YouTube requests failed' + failure(errors[0].reason) + '.' : ''),
+    note: allBuilds.length
+      ? (search?.note ?? builds.length + ' YouTube Shorts loaded.')
+      : errors.length
+        ? 'YouTube: Could not load Shorts. Try again later.'
+        : note || 'YouTube: No matching Shorts were found.',
   }
 }
 
@@ -454,7 +462,7 @@ export async function fetchFeed(
           ? await reddit(config, query, signal, cursors?.[source])
           : await youtube(config, query, signal, cursors?.[source])
       } catch {
-        return { builds: [], note: 'Could not load this source. Try again later.' }
+        return { builds: [], note: source + ': Could not load posts. Try again later.' }
       }
     }),
   )

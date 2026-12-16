@@ -28,12 +28,22 @@ export function Tags({ build }: { build: Build }) {
   )
 }
 
-export function Empty({ title, note, children }: { title: string; note: string; children?: React.ReactNode }) {
+export function Empty({
+  title,
+  note,
+  children,
+}: {
+  title: string
+  note: string | string[]
+  children?: React.ReactNode
+}) {
   return (
     <div className="empty">
       <Keyboard size={33} />
       <h2>{title}</h2>
-      <p>{note}</p>
+      {[note].flat().map((line) => (
+        <p key={line}>{line}</p>
+      ))}
       {children}
     </div>
   )

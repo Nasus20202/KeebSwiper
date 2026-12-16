@@ -51,7 +51,7 @@ export function Deck({
   refresh: () => void
   search: () => void
   loading: boolean
-  status?: string
+  status?: string | string[]
 }) {
   const drag = useRef<{ x: number; y: number; pointerId: number }>(undefined)
   const wheel = useRef({ at: 0, delta: 0, triggered: false })
@@ -126,7 +126,7 @@ export function Deck({
     return (
       <div className="panel deck-empty">
         <Empty
-          title={loading ? 'Loading keyboards…' : status ? 'No live cards available' : "You're all caught up"}
+          title={loading ? 'Loading keyboards…' : status ? 'No cards could be loaded' : "You're all caught up"}
           note={
             loading
               ? 'Looking for keyboards on your enabled sources.'
