@@ -332,9 +332,13 @@ function unambiguous(items?: Set<CatalogItem>) {
   return [...items]
 }
 
-function fromText(text: string, index: Map<string, Set<CatalogItem>>) {
+function nameInText(text: string) {
   const padded = ' ' + normalize(text) + ' '
-  const names = [...index.keys()].filter((name) => padded.includes(' ' + name + ' '))
+  return (name: string) => padded.includes(' ' + name + ' ')
+}
+
+function fromText(text: string, index: Map<string, Set<CatalogItem>>) {
+  const names = [...index.keys()].filter(nameInText(text))
   const longest = names.filter(
     (name) => !names.some((other) => name !== other && (' ' + other + ' ').includes(' ' + name + ' ')),
   )
@@ -342,8 +346,8 @@ function fromText(text: string, index: Map<string, Set<CatalogItem>>) {
 }
 
 export function catalogTitleMatcher(items: CatalogItem[]) {
-  const boards = indexItems(items, 'keyboard', true)
-  return (title: string) => fromText(title, boards).length > 0
+  const names = [...indexItems(items, 'keyboard', true).keys()]
+  return (title: string) => names.some(nameInText(title))
 }
 
 const boardFields = [

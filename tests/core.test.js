@@ -525,6 +525,15 @@ describe('the deck', () => {
 })
 
 describe('configured sources', () => {
+  it('keeps model comparisons relevant but leaves their catalog attribution ambiguous', () => {
+    const catalog = parseKeyboarDB(
+      '<script type="application/json" id="kb-data">[{"id":"one","n":"Fixture 75"},{"id":"two","n":"Sample 96"}]</script>',
+    )
+    const comparison = { ...builds[0], name: 'Fixture 75 vs Sample 96' }
+    expect(relevantBuilds([comparison], discoveryRelevance(catalog))).toEqual([comparison])
+    expect(catalogEnricher(catalog)(comparison)).toBe(comparison)
+  })
+
   it('prefers actual keyboard models, accepts keyboard Shorts and excludes Reddit noise even in a short deck', () => {
     const fixture = readFileSync(new URL('./fixtures/youtube-innertube-shorts.json', import.meta.url), 'utf8')
     const [short] = parseInnerTubeShorts(JSON.parse(fixture)).builds
