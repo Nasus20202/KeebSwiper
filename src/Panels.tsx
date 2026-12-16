@@ -564,6 +564,8 @@ export function ProfilePanel({
   sourceSettings,
   notes,
   loading,
+  confirmReset,
+  setConfirmReset,
   saveSources,
 }: {
   votes: Vote[]
@@ -574,9 +576,10 @@ export function ProfilePanel({
   sourceSettings: SourcesConfig
   notes: Feed['notes']
   loading: boolean
+  confirmReset: boolean
+  setConfirmReset: (value: boolean) => void
   saveSources: (sources: SourcesConfig) => void
 }) {
-  const [confirm, setConfirm] = useState(false)
   const affinities = model?.affinities.slice(0, 8) ?? []
   const totals = [
     ['Likes', votes.filter((item) => item.reaction === 'like').length],
@@ -631,23 +634,23 @@ export function ProfilePanel({
       <SourcesPanel sourceSettings={sourceSettings} notes={notes} loading={loading} save={saveSources} />
       <h2 className="section-title">Your data</h2>
       <p className="muted">Swipes, likes, saved builds and filters stay in this app or browser. No account needed.</p>
-      {confirm ? (
+      {confirmReset ? (
         <div className="button-row">
-          <button className="button secondary" onClick={() => setConfirm(false)}>
+          <button className="button secondary" onClick={() => setConfirmReset(false)}>
             Cancel
           </button>
           <button
             className="button danger"
             onClick={() => {
               reset()
-              setConfirm(false)
+              setConfirmReset(false)
             }}
           >
             Clear swipes & saved builds
           </button>
         </div>
       ) : (
-        <button className="button secondary" onClick={() => setConfirm(true)}>
+        <button className="button secondary" onClick={() => setConfirmReset(true)}>
           Reset taste profile
         </button>
       )}

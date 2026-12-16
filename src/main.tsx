@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { exit, onBackButtonPress } from '@tauri-apps/api/app'
+import { isTauri } from '@tauri-apps/api/core'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { Heart, Keyboard, Layers2, SlidersHorizontal, Sparkles, UserRound } from 'lucide-react'
@@ -7,6 +9,7 @@ import { Actions, Deck } from './Deck'
 import { matches, type Build, type Filters, type Profile, type Reaction } from './domain'
 import { learn, loadEngine } from './engine/model'
 import type { Gesture } from './gestures'
+import { backDestination } from './navigation'
 import { Detail, FilterPanel, Likes, ProfilePanel, Suggestions } from './Panels'
 import { addVote, readProfile, undoVote, updateProfile, type ProfileChange } from './persistence'
 import {
@@ -44,6 +47,7 @@ function App() {
   const [persistent, setPersistent] = useState(true)
   const [tab, setTab] = useState<Tab>('Swipe')
   const [detail, setDetail] = useState<Build>()
+  const [confirmReset, setConfirmReset] = useState(false)
   const [currentId, setCurrentId] = useState<string>()
   const [progress, setProgress] = useState(0)
   const [feed, setFeed] = useState<Feed>({ builds: [], notes: {} })
@@ -206,6 +210,30 @@ function App() {
   }, [tab, detail])
   useEffect(() => () => clearTimeout(toastTimer.current), [])
 
+  const androidBack = useEffectEvent(() => {
+    switch (backDestination({ detail: !!detail, confirmReset, onSwipe: tab === 'Swipe' })) {
+      case 'closeDetails':
+        showDetails()
+        break
+      case 'cancelReset':
+        setConfirmReset(false)
+        break
+      case 'swipe':
+        select('Swipe')
+        break
+      case 'exit':
+        void exit().catch(() => announce('Could not close KeebSwiper'))
+    }
+  })
+
+  useEffect(() => {
+    if (!isTauri() || !/\bAndroid\b/i.test(navigator.userAgent)) return
+    const listener = onBackButtonPress(() => androidBack()).catch(() => undefined)
+    return () => {
+      void listener.then((handle) => handle?.unregister()).catch(() => {})
+    }
+  }, [])
+
   const history = new Set(votes.map((vote) => vote.build.id))
   const deck = available.filter((build) => !history.has(build.id))
   const savedCard = profile.deck.active && enrich(profile.deck.active)
@@ -296,6 +324,7 @@ function App() {
     if (next === tab && !detail) return
     transitionPage(() => {
       setDetail(undefined)
+      setConfirmReset(false)
       setTab(next)
     })
   }
@@ -427,6 +456,8 @@ function App() {
             sourceSettings={sourceSettings}
             notes={feed.notes}
             loading={loading}
+            confirmReset={confirmReset}
+            setConfirmReset={setConfirmReset}
             saveSources={(sources: SourcesConfig) => {
               changeProfile((previous) => ({
                 ...previous,
