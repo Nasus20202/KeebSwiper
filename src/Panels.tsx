@@ -1,7 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { useEffect, useState } from 'react'
 import { Heart, Keyboard, Sparkles, Star, UserRound } from 'lucide-react'
-import type { CatalogItem } from './catalog'
+import type { CatalogItem, CatalogStatus } from './catalog'
 import { databaseSections, type DetailRow } from './databaseDetails'
 import {
   defaultFilters,
@@ -271,12 +271,14 @@ function SourcesPanel({
   sourceSettings,
   notes,
   redditAttempts,
+  catalogStatus,
   loading,
   save,
 }: {
   sourceSettings: SourcesConfig
   notes: Feed['notes']
   redditAttempts: Feed['redditAttempts']
+  catalogStatus: CatalogStatus[]
   loading: boolean
   save: (sources: SourcesConfig) => void
 }) {
@@ -373,6 +375,26 @@ function SourcesPanel({
           )}
         </section>
       ))}
+      {!!catalogStatus.length && (
+        <section className="filter-group source-group">
+          <h2>Catalog sources</h2>
+          {catalogStatus.map(({ source, count, time, status, error }) => {
+            const date = new Date(time)
+            const result = status === undefined ? error : `HTTP ${status}`
+            return (
+              <p key={source}>
+                <strong>{source}</strong> — {count.toLocaleString()} {count === 1 ? 'entry' : 'entries'}
+                <br />
+                <small>
+                  Last fetch: <time dateTime={date.toISOString()}>{date.toLocaleString()}</time>
+                  {result && ` · ${result}`}
+                  {error && error !== result && ` · ${error}`}
+                </small>
+              </p>
+            )
+          })}
+        </section>
+      )}
       <div className="filter-dock">
         <button type="button" className="button secondary" onClick={() => setSources(defaultSources())}>
           Reset sources
@@ -663,6 +685,7 @@ export function ProfilePanel({
   sourceSettings,
   notes,
   redditAttempts,
+  catalogStatus,
   loading,
   confirmReset,
   setConfirmReset,
@@ -676,6 +699,7 @@ export function ProfilePanel({
   sourceSettings: SourcesConfig
   notes: Feed['notes']
   redditAttempts: Feed['redditAttempts']
+  catalogStatus: CatalogStatus[]
   loading: boolean
   confirmReset: boolean
   setConfirmReset: (value: boolean) => void
@@ -736,6 +760,7 @@ export function ProfilePanel({
         sourceSettings={sourceSettings}
         notes={notes}
         redditAttempts={redditAttempts}
+        catalogStatus={catalogStatus}
         loading={loading}
         save={saveSources}
       />

@@ -19,9 +19,20 @@ const keylabdb = 'https://www.keylabdb.com'
 const day = 24 * 60 * 60 * 1000
 const retryDelay = 10 * 60 * 1000
 type Row = Record<string, unknown>
-type Cache = { items: CatalogItem[]; expires: number; next?: number; first?: number; complete?: boolean }
-type Refresh = Omit<Cache, 'expires'> & { retry?: boolean }
-const pending = new Map<string, Promise<CatalogItem[]>>()
+const catalogSources = ['KeyboarDB', 'KeyLabDB keyboards', 'KeyLabDB switches'] as const
+type FetchOutcome = { time: number; status?: number; error?: string }
+export type CatalogStatus = FetchOutcome & { source: (typeof catalogSources)[number]; count: number }
+type Cache = {
+  items: CatalogItem[]
+  expires: number
+  next?: number
+  first?: number
+  complete?: boolean
+  outcome?: FetchOutcome
+}
+type Refresh = Omit<Cache, 'expires' | 'outcome'> & { retry?: number; error?: string }
+type CatalogRequest = (url: string, retryFirstPage?: boolean) => Promise<string>
+const pending = new Map<string, Promise<Cache>>()
 
 function row(value: unknown): Row {
   return value && typeof value === 'object' ? (value as Row) : {}
@@ -203,7 +214,11 @@ async function catalogStorage(key: string, value?: Cache) {
 
 function cached(
   key: string,
-  refresh: (last: Cache | undefined, save: (result: Refresh) => Promise<CatalogItem[]>) => Promise<Refresh>,
+  refresh: (
+    last: Cache | undefined,
+    save: (result: Refresh) => Promise<Cache>,
+    request: CatalogRequest,
+  ) => Promise<Refresh>,
   paginated = false,
 ) {
   const existing = pending.get(key)
@@ -224,9 +239,40 @@ function cached(
         // Private storage can be unavailable.
       }
     }
-    if (last && (!paginated || last.complete !== undefined) && Date.now() < last.expires) return last.items
-    const save = async ({ retry, ...result }: Refresh) => {
-      const value = { ...result, expires: Date.now() + (retry ? retryDelay : result.complete === false ? 0 : day) }
+    if (last?.outcome && (!paginated || last.complete !== undefined) && Date.now() < last.expires) return last
+    let outcome: FetchOutcome | undefined
+    let retryAfter = 0
+    const fetchText: CatalogRequest = async (url, retryFirstPage) => {
+      for (let attempt = 0; ; attempt++) {
+        outcome = { time: Date.now() }
+        retryAfter = 0
+        let failure: unknown
+        try {
+          const response = await invoke<{ status: number; body: string; retryAfter?: string }>('source_request', {
+            url,
+            withStatus: true,
+          })
+          outcome.status = response.status
+          if (response.status >= 200 && response.status < 300) return response.body
+          failure = `HTTP ${response.status}`
+          retryAfter = retryAfterMs(response.retryAfter)
+        } catch (error) {
+          failure = error
+        }
+        const transient =
+          outcome.status === 429 ||
+          (outcome.status !== undefined && outcome.status >= 500 && outcome.status < 600) ||
+          failure === 'Could not connect to the source'
+        if (!retryFirstPage || !transient || attempt >= 2 || retryAfter > 2_000) {
+          outcome.error = errorText(failure)
+          throw new Error(outcome.error)
+        }
+        await new Promise((resolve) => setTimeout(resolve, Math.max(retryAfter, 1_000 * 2 ** attempt)))
+      }
+    }
+    const save = async ({ retry, error, ...result }: Refresh) => {
+      if (error && outcome) outcome.error = error
+      const value = { ...result, outcome, expires: Date.now() + (retry ?? (result.complete === false ? 0 : day)) }
       if (!(await catalogStorage(storageKey, value))) {
         try {
           localStorage.setItem(storageKey, JSON.stringify(value))
@@ -234,14 +280,33 @@ function cached(
           // Discovery still works without persistent storage.
         }
       }
-      return value.items
+      return value
     }
-    return save(
-      await refresh(last, save).catch((): Refresh => ({ ...(last ?? { items: [] }), complete: false, retry: true })),
-    )
+    const result = await refresh(last, save, fetchText).catch((error): Refresh => {
+      if (outcome) outcome.error = errorText(error)
+      return { items: last?.items ?? [], complete: false, retry: Math.max(retryDelay, retryAfter) }
+    })
+    if (result.retry !== undefined) result.retry = Math.max(result.retry, retryAfter)
+    return save(result)
   })().finally(() => pending.delete(key))
   pending.set(key, request)
   return request
+}
+
+function retryAfterMs(value: string | undefined) {
+  if (!value) return 0
+  const delay = /^\d+$/.test(value) ? Number(value) * 1_000 : Date.parse(value) - Date.now()
+  return Number.isFinite(delay) ? Math.max(0, delay) : 0
+}
+
+function errorText(error: unknown) {
+  return error instanceof SyntaxError
+    ? 'Invalid catalog JSON'
+    : error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : 'Could not load catalog'
 }
 
 function normalizeCachedPrices(items: CatalogItem[]) {
@@ -251,23 +316,26 @@ function normalizeCachedPrices(items: CatalogItem[]) {
   })
 }
 
-export async function loadCatalog(onProgress?: (items: CatalogItem[]) => void): Promise<CatalogItem[]> {
+export async function loadCatalog(
+  onProgress?: (items: CatalogItem[]) => void,
+  onStatus?: (status: CatalogStatus) => void,
+): Promise<CatalogItem[]> {
   if (!isTauri()) return []
-  const request = (url: string) => invoke<string>('source_request', { url })
   const keylabPages = (endpoint: 'keyboards' | 'switches') =>
     cached(
       'keylabdb-' + endpoint,
-      async (last, save) => {
+      async (last, save, request) => {
         let page = last?.next ?? 1
         const first = last?.first ?? page
         const merged = new Map((last?.items ?? []).map((item) => [item.id, item]))
         for (let fetched = 1; ; fetched++) {
           try {
             const url = `${keylabdb}/api/${endpoint}?page=${page}&limit=20&sortBy=created_at&sortOrder=desc`
-            const payload = JSON.parse(await request(url))
+            const payload = JSON.parse(await request(url, page === 1 && fetched === 1))
             if (!Array.isArray(payload?.[endpoint])) throw new Error('Invalid KeyLabDB catalog page')
             const { items, next } = parseKeyLabDB(payload, endpoint, page)
-            if (!items.length && next) throw new Error('Empty KeyLabDB catalog page')
+            if (!items.length && (next || payload[endpoint].length || page === 1))
+              throw new Error('Empty or invalid KeyLabDB catalog page')
             for (const item of items) merged.set(item.id, item)
             if (page < first && next === first) break
             if (next) page = next
@@ -275,8 +343,15 @@ export async function loadCatalog(onProgress?: (items: CatalogItem[]) => void): 
             else break
             if (fetched % 5 === 0) await save({ items: [...merged.values()], next: page, first, complete: false })
             await new Promise((resolve) => setTimeout(resolve, 250))
-          } catch {
-            return { items: [...merged.values()], next: page, first, complete: false, retry: true }
+          } catch (error) {
+            return {
+              items: [...merged.values()],
+              next: page,
+              first,
+              complete: false,
+              retry: retryDelay,
+              error: errorText(error),
+            }
           }
         }
         return { items: [...merged.values()], complete: true }
@@ -284,14 +359,16 @@ export async function loadCatalog(onProgress?: (items: CatalogItem[]) => void): 
       true,
     )
   const groups: CatalogItem[][] = [[], [], []]
-  const report = async (index: number, request: Promise<CatalogItem[]>) => {
-    groups[index] = await request
+  const report = async (index: number, request: Promise<Cache>) => {
+    const { items, outcome } = await request
+    groups[index] = items
+    if (outcome) onStatus?.({ source: catalogSources[index], count: items.length, ...outcome })
     onProgress?.(groups.flat())
   }
   await Promise.all([
     report(
       0,
-      cached('keyboardb', async () => {
+      cached('keyboardb', async (_, __, request) => {
         const items = parseKeyboarDB(await request(keyboardb))
         if (!items.length) throw new Error('Empty KeyboarDB catalog')
         return { items }

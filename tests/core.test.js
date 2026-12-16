@@ -354,9 +354,24 @@ it.each([
   const platform = vi.spyOn(tauri, 'isTauri').mockReturnValue(native)
   try {
     const html = renderToStaticMarkup(
-      createElement(ProfilePanel, { votes: [], sourceSettings: defaultSources(), notes: {}, loading: false }),
+      createElement(ProfilePanel, {
+        votes: [],
+        sourceSettings: defaultSources(),
+        notes: {},
+        loading: false,
+        catalogStatus: native
+          ? [{ source: 'KeyLabDB keyboards', count: 0, time: Date.UTC(2026, 0, 1), status: 429, error: 'HTTP 429' }]
+          : [],
+      }),
     )
     expect(html).toContain('YouTube Data API key (' + requirement + ')')
+    if (native) {
+      expect(html).toContain('Catalog sources')
+      expect(html).toContain('KeyLabDB keyboards')
+      expect(html).toContain('0 entries')
+      expect(html).toContain('HTTP 429')
+      expect(html).toContain('2026-01-01T00:00:00.000Z')
+    } else expect(html).not.toContain('Catalog sources')
   } finally {
     platform.mockRestore()
   }

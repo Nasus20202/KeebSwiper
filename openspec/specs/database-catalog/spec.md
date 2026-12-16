@@ -41,7 +41,8 @@ The app SHALL correlate posts and videos with normalized board and switch names.
 #### Scenario: Inspect a matched record
 
 - **WHEN** Details displays a catalog entry or a social card correlated with a cached record
-- **THEN** it shows the returned record fields, including unmapped and nested values, grouped by record with a database link.
+- **THEN** it shows specifications grouped by topic with readable labels, units and currencies where known, a database link, and meaningful unmapped and nested values.
+- **AND** it hides internal identifiers, presentation duplicates, and empty or unknown values.
 
 #### Scenario: Inspect a KeyboarDB product page
 
@@ -56,3 +57,13 @@ Desktop and mobile SHALL fetch successive KeyLabDB keyboard and switch pages wit
 
 - **WHEN** a page fails after earlier pages were fetched
 - **THEN** the app keeps the fetched and previously cached entries, saves the failed page as the next cursor, and resumes from it after a retry delay.
+
+### Requirement: Catalog source diagnostics
+
+Desktop and mobile SHALL expose catalog source status in Profile → Sources.
+
+#### Scenario: One catalog endpoint fails
+
+- **WHEN** a catalog endpoint is unavailable, rate limited, or returns an invalid response
+- **THEN** Sources shows the outcome, last attempt time and available entry count for that endpoint without hiding other catalog entries.
+- **AND** temporary KeyLabDB failures can be retried with backoff without dropping cached entries or losing the page cursor.
