@@ -5,7 +5,14 @@ import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { Keyboard, SlidersHorizontal } from 'lucide-react'
 import { CatalogBrowser } from './CatalogBrowser'
-import { catalogEnricher, discoveryNames, filterCatalog, loadCatalog, type CatalogItem } from './catalog'
+import {
+  catalogEnricher,
+  discoveryNames,
+  filterCatalog,
+  loadCatalog,
+  type CatalogItem,
+  type CatalogStatus,
+} from './catalog'
 import { Actions, Deck } from './Deck'
 import { matches, type Build, type Filters, type Profile, type Reaction } from './domain'
 import { learn, loadEngine } from './engine/model'
@@ -59,6 +66,7 @@ function App() {
   const [feed, setFeed] = useState<Feed>({ builds: [], notes: {} })
   const [searchFeed, setSearchFeed] = useState<Feed>({ builds: [], notes: {} })
   const [catalog, setCatalog] = useState<CatalogItem[]>([])
+  const [catalogStatus, setCatalogStatus] = useState<CatalogStatus[]>([])
   const [catalogLoading, setCatalogLoading] = useState(true)
   const [discovered, setDiscovered] = useState<Feed>({ builds: [], notes: {} })
   const [discovering, setDiscovering] = useState(false)
@@ -91,9 +99,15 @@ function App() {
   const sourceSettings = profile.sources
   useEffect(() => {
     let active = true
-    void loadCatalog((items) => {
-      if (active) setCatalog(items)
-    })
+    void loadCatalog(
+      (items) => {
+        if (active) setCatalog(items)
+      },
+      (status) => {
+        if (active)
+          setCatalogStatus((previous) => [...previous.filter((entry) => entry.source !== status.source), status])
+      },
+    )
       .catch(() => {})
       .finally(() => {
         if (active) setCatalogLoading(false)
@@ -514,6 +528,7 @@ function App() {
             sourceSettings={sourceSettings}
             notes={feed.notes}
             redditAttempts={feed.redditAttempts}
+            catalogStatus={catalogStatus}
             loading={loading}
             confirmReset={confirmReset}
             setConfirmReset={setConfirmReset}

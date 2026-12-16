@@ -121,13 +121,17 @@ describe('catalog browser', () => {
     const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
     const invoke = vi.spyOn(tauri, 'invoke').mockImplementation(async (_, { url }) => {
       if (!url.includes('/api/keyboards')) throw new Error('offline')
-      if (new URL(url).searchParams.get('page') === '6') throw new Error('HTTP 429')
-      return JSON.stringify({ keyboards: [{ id: 'next-board', name: 'Next board' }], pagination: { totalPages: 8 } })
+      if (new URL(url).searchParams.get('page') === '6') return { status: 429, body: '' }
+      return {
+        status: 200,
+        body: JSON.stringify({ keyboards: [{ id: 'next-board', name: 'Next board' }], pagination: { totalPages: 8 } }),
+      }
     })
     try {
       const catalog = await loadCatalog()
       expect(invoke).toHaveBeenCalledWith('source_request', {
         url: 'https://www.keylabdb.com/api/keyboards?page=5&limit=20&sortBy=created_at&sortOrder=desc',
+        withStatus: true,
       })
       expect(catalog).toMatchObject([{ id: board.id, price: 120, rawPrice: 120.49 }, { name: 'Next board' }])
       const migrated = JSON.parse(cache.get(key.replace('.v2.', '.v3.')))
@@ -158,18 +162,27 @@ describe('catalog browser', () => {
       const target = new URL(url)
       const kind = target.pathname.split('/').at(-1)
       if (!target.searchParams.has('page'))
-        return '<script type="application/json" id="kb-data">[{"id":"fixture","n":"Fixture"}]</script>'
+        return {
+          status: 200,
+          body: '<script type="application/json" id="kb-data">[{"id":"fixture","n":"Fixture"}]</script>',
+        }
       const page = Number(target.searchParams.get('page'))
       requests.push({ kind, page, time: Date.now() })
       const sample = fixtures[kind]
       const offset = (page - 1) * sample.pagination.limit
-      return JSON.stringify({
-        [kind]: Array.from({ length: Math.min(sample.pagination.limit, sample.pagination.total - offset) }, (_, i) => ({
-          ...sample[kind][i % sample[kind].length],
-          id: `${page}-${i}`,
-        })),
-        pagination: sample.pagination,
-      })
+      return {
+        status: 200,
+        body: JSON.stringify({
+          [kind]: Array.from(
+            { length: Math.min(sample.pagination.limit, sample.pagination.total - offset) },
+            (_, i) => ({
+              ...sample[kind][i % sample[kind].length],
+              id: `${page}-${i}`,
+            }),
+          ),
+          pagination: sample.pagination,
+        }),
+      }
     })
     try {
       const progress = vi.fn()
@@ -197,6 +210,79 @@ describe('catalog browser', () => {
       expect(invoke).not.toHaveBeenCalled()
     } finally {
       vi.useRealTimers()
+      native.mockRestore()
+      invoke.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('refreshes a legacy empty cache, backs off on a first-page 429 and records each catalog outcome', async () => {
+    vi.useFakeTimers()
+    const key = 'keebswiper.catalog.v3.keylabdb-keyboards'
+    const cache = new Map([[key, JSON.stringify({ items: [], complete: true, expires: Date.now() + 60_000 })]])
+    const attempted = []
+    vi.stubGlobal('localStorage', {
+      getItem: (key) => cache.get(key) ?? null,
+      setItem: (key, value) => cache.set(key, value),
+    })
+    const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
+    const invoke = vi.spyOn(tauri, 'invoke').mockImplementation(async (_, { url }) => {
+      if (url.includes('keyboardb.com'))
+        return {
+          status: 200,
+          body: '<script type="application/json" id="kb-data">[{"id":"fixture","n":"Fixture"}]</script>',
+        }
+      if (url.includes('/switches?')) return { status: 200, body: '<html>Checkpoint</html>' }
+      attempted.push({ page: new URL(url).searchParams.get('page'), time: Date.now() })
+      if (attempted.length === 1) return { status: 429, body: '' }
+      if (attempted.length === 2) return { status: 503, body: '', retryAfter: '1' }
+      return { status: 200, body: JSON.stringify({ keyboards: [{ id: 'recovered', name: 'Recovered keyboard' }] }) }
+    })
+    try {
+      const status = vi.fn()
+      const request = loadCatalog(undefined, status)
+      await vi.runAllTimersAsync()
+      expect((await request).map(({ name }) => name)).toEqual(['Fixture', 'Recovered keyboard'])
+      expect(attempted.map(({ page }) => page)).toEqual(['1', '1', '1'])
+      expect(attempted[1].time - attempted[0].time).toBe(1_000)
+      expect(attempted[2].time - attempted[1].time).toBe(2_000)
+      expect(status.mock.calls.flat()).toEqual([
+        expect.objectContaining({ source: 'KeyboarDB', count: 1, status: 200 }),
+        { source: 'KeyLabDB keyboards', count: 1, status: 200, time: attempted[2].time },
+        expect.objectContaining({ source: 'KeyLabDB switches', count: 0, status: 200, error: 'Invalid catalog JSON' }),
+      ])
+      invoke.mockClear()
+      const cachedStatus = vi.fn()
+      await loadCatalog(undefined, cachedStatus)
+      expect(invoke).not.toHaveBeenCalled()
+      expect(cachedStatus.mock.calls).toEqual(status.mock.calls)
+    } finally {
+      native.mockRestore()
+      invoke.mockRestore()
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('does not retry before Retry-After and preserves the first-page cursor and HTTP error', async () => {
+    const cache = new Map()
+    vi.stubGlobal('localStorage', {
+      getItem: (key) => cache.get(key) ?? null,
+      setItem: (key, value) => cache.set(key, value),
+    })
+    const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
+    const invoke = vi.spyOn(tauri, 'invoke').mockResolvedValue({ status: 429, body: '', retryAfter: '1800' })
+    try {
+      const status = vi.fn()
+      await loadCatalog(undefined, status)
+      expect(invoke).toHaveBeenCalledTimes(3)
+      expect(status).toHaveBeenCalledWith(
+        expect.objectContaining({ source: 'KeyLabDB keyboards', status: 429, error: 'HTTP 429', count: 0 }),
+      )
+      const stored = JSON.parse(cache.get('keebswiper.catalog.v3.keylabdb-keyboards'))
+      expect(stored).toMatchObject({ next: 1, complete: false })
+      expect(stored.expires - stored.outcome.time).toBeGreaterThanOrEqual(1_800_000)
+    } finally {
       native.mockRestore()
       invoke.mockRestore()
       vi.unstubAllGlobals()
@@ -235,7 +321,7 @@ describe('catalog browser', () => {
     for (const build of [correlated, { ...item, source: 'Catalog' }]) {
       const detail = renderToStaticMarkup(createElement(Detail, { build, back: () => {}, autoSound: false }))
       expect(detail).toContain('Database details')
-      expect(detail).toContain('manufacturer')
+      expect(detail).toContain('Manufacturer')
       expect(detail).toContain(sample.keyboards[0].manufacturer)
       expect(detail).toContain('https://www.keylabdb.com/en/keyboards')
     }

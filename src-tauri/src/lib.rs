@@ -283,7 +283,11 @@ async fn source_request(
         _ => return Err("Unsupported source URL".into()),
     }
 
+    let keylab = keylabdb_request(&url, &path);
     let mut request = client.get(url.clone());
+    if keylab {
+        request = request.header(reqwest::header::ACCEPT, "application/json");
+    }
     if public_reddit(&url) || url.host_str() == Some("oauth.reddit.com") {
         let accept = if url.path().ends_with("/.rss") {
             "application/atom+xml, application/rss+xml;q=0.9, application/xml;q=0.8"
@@ -302,6 +306,21 @@ async fn source_request(
         .await
         .map_err(|_| "Could not connect to the source")?;
     let status = response.status().as_u16();
+    if with_status.unwrap_or(false) && (keylab || keyboardb_page(&url, &path)) {
+        let retry_after = response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let body = if response.status().is_success() {
+            source_body(response).await?
+        } else {
+            String::new()
+        };
+        return Ok(
+            serde_json::json!({ "status": status, "body": body, "retryAfter": retry_after }),
+        );
+    }
     let body = source_body(response).await?;
     if with_status.unwrap_or(false) {
         Ok(serde_json::json!({ "status": status, "body": body }))
