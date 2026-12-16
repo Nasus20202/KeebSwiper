@@ -8,7 +8,7 @@ import { defaultFilters, matches } from '../src/domain'
 import { initSync } from '../src/engine/generated/keeb_engine.js'
 import { learn } from '../src/engine/model'
 import { swipeGesture } from '../src/gestures'
-import { fillBoardSpecs, parseBoardPage } from '../src/keyboardDb'
+import { fillBoardSpecs, lookupBoard, parseBoardPage } from '../src/keyboardDb'
 import { Media } from '../src/Media'
 import { ProfilePanel, Suggestions } from '../src/Panels'
 import { addVote, readProfile, undoVote, updateProfile, writeProfile } from '../src/persistence'
@@ -106,6 +106,34 @@ it('enriches only unknown specs from an exact KeyboarDB variant', () => {
   expect(parseBoardPage(html, 'Keychron Q1')).toBeNull()
   const added = fillBoardSpecs({ ...builds[0], mount: 'Top', switches: 'Custom switches' }, specs)
   expect(added).toEqual({ caseMaterial: 'Aluminium', plate: 'Aluminum' })
+})
+
+it('resolves a variant through KeyboarDB even when the listing slug differs from the name', async () => {
+  const base = 'https://keyboardb.com/keyboards'
+  const url = base + '/razer-huntsman-v3-pro-tkl-8khz'
+  const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
+  const invoke = vi
+    .spyOn(tauri, 'invoke')
+    .mockResolvedValueOnce(
+      `<h3><a href="/keyboards/razer-huntsman-v3-pro-tkl-8khz">Razer Huntsman V3 Pro Tenkeyless 8KHz</a></h3>
+     <h3><a href="/keyboards/razer-huntsman-v3-pro">Razer Huntsman V3 Pro</a></h3>`,
+    )
+    .mockResolvedValueOnce(
+      '<h1>Razer Huntsman V3 Pro Tenkeyless 8KHz</h1><tr><th scope="row">Switch type</th><td>Optical</td></tr>',
+    )
+  try {
+    const build = { ...builds[0], board: 'Razer Huntsman V3 Pro TKL 8KHz' }
+    await expect(lookupBoard(build)).resolves.toEqual({ url, added: { switchType: 'Optical' } })
+    expect(invoke.mock.calls).toEqual([
+      ['source_request', { url: base }],
+      ['source_request', { url }],
+    ])
+    await expect(lookupBoard({ ...build, board: 'Razer Huntsman V3 Pro TKL' })).resolves.toBeUndefined()
+    expect(invoke).toHaveBeenCalledTimes(2)
+  } finally {
+    native.mockRestore()
+    invoke.mockRestore()
+  }
 })
 
 it('offers removal for saved builds that are no longer suggestions', () => {

@@ -37,7 +37,8 @@ fn slug(value: &str, max: usize) -> bool {
 fn keyboardb_page(url: &reqwest::Url, path: &[&str]) -> bool {
     url.host_str() == Some("keyboardb.com")
         && url.query().is_none()
-        && matches!(path, ["", "keyboards", name] if slug(name, 100) && name.split('-').all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())))
+        && (path == ["", "keyboards"]
+            || matches!(path, ["", "keyboards", name] if slug(name, 100) && name.split('-').all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit()))))
 }
 
 #[tauri::command]
