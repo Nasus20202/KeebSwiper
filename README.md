@@ -73,10 +73,10 @@ The engine trains an online logistic regression model on each build's known feat
 
 ### Content sources
 
-| Source         | Configuration                                                                         | Limits                                                                                                                                                                                                                                                                       |
-| -------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Reddit         | Comma-separated subreddits; optional approved Reddit installed-app client ID in Tauri | Public JSON can be blocked (including on some datacenter networks or by browser CORS). The optional native OAuth path requests a read token. It requires an approved Reddit app and has not been verified with real credentials.                                             |
-| YouTube Shorts | Search phrase, optional channel IDs or @handles, and optional YouTube Data API key    | Tauri searches the public Shorts pages without a key and uses channel RSS for descriptions when available. The public page format can change. In the web build, YouTube discovery requires an API key; the API's short-duration filter can also return short regular videos. |
+| Source         | Configuration                                                                         | Limits                                                                                                                                                                                                                                                                    |
+| -------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reddit         | Comma-separated subreddits; optional approved Reddit installed-app client ID in Tauri | Public JSON can be blocked (including on some datacenter networks or by browser CORS). The optional native OAuth path requests a read token. It requires an approved Reddit app and has not been verified with real credentials.                                          |
+| YouTube Shorts | Search phrase, optional channel IDs or @handles, and optional YouTube Data API key    | A configured key takes precedence. Native builds can search with InnerTube without a key, fall back to public Shorts pages, and use configured channel Shorts and RSS. The web build requires an API key; its short-duration filter can also return short regular videos. |
 
 No catalog photos, clips, or typing recordings are bundled. The app parses details from post text; a field stays **Unknown** when it isn't stated. Reddit galleries can contain multiple photos, and Reddit video uses HLS audio when available. Browsers and providers can block autoplay with sound; use the player or open the original post if necessary.
 
@@ -100,4 +100,18 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo clippy --locked -p keeb-engine --target wasm32-unknown-unknown -- -D warnings
 ```
 
-CI verifies that Tauri can generate the Android project from a clean checkout. Launcher icons are generated from `design/icon.svg` before Tauri CLI commands and desktop checks. See [Discovery](openspec/specs/discovery/spec.md) and [Taste profile](openspec/specs/taste-profile/spec.md) for the OpenSpec requirements.
+CI verifies that Tauri can generate the Android project from a clean checkout. Launcher icons are generated from `design/icon.svg` before Tauri CLI commands and desktop checks.
+
+### OpenSpec
+
+[Capability specs](openspec/specs/) describe shipped behavior. Review them in every PR and update the relevant specs in the same PR as a behavior change. See [AGENTS.md](AGENTS.md) for the contributing checklist and Conventional Commits convention.
+
+After `npm ci`, start a change with `npm exec -- openspec new change <name>`, or use the project's `openspec-propose` agent skill. Write the proposal, design, spec deltas, and tasks before implementation. As work finishes, tick off the tasks and run:
+
+```sh
+npm exec -- openspec validate <name> --strict --type change
+npm exec -- openspec archive <name> --yes
+npm run spec:check
+```
+
+Archive applies the deltas to the canonical specs. Review the resulting spec and archive diff. Agents can use the `openspec-archive-change` skill instead of the archive command. CI runs the same strict validation for specs and active changes and checks that archived tasks are complete.
