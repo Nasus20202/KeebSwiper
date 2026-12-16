@@ -2,5 +2,11 @@
 /node_modules/
 /target/
 /src-tauri/gen/schemas/
-/public/keeb_engine.wasm
+/src/engine/generated/
+/.idea/
+/.gradle/
+**/local.properties
+**/.gradle/
+**/.kotlin/
+**/app/build/
 *.local
