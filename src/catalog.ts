@@ -73,12 +73,16 @@ export function parseKeyboarDB(html: string): CatalogItem[] {
     const slug = spec(entry.id)
     const name = spec(entry.n)
     if (!name || !slug || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return []
+    const id = 'keyboardb:' + slug
+    const url = keyboardb + '/' + slug
+    const credit = 'KeyboarDB'
     return [
       {
-        id: 'keyboardb:' + slug,
+        id,
         kind: 'keyboard',
-        credit: 'KeyboarDB',
-        url: keyboardb + '/' + slug,
+        credit,
+        url,
+        databaseDetails: [{ id, title: name, label: credit, url, fields: entry }],
         name,
         board: name,
         layout: layout(entry.ls),
@@ -99,11 +103,15 @@ export function parseKeyLabDB(payload: unknown, endpoint: 'keyboards' | 'switche
     const identifier = spec(entry.id)
     const name = spec(entry.name)
     if (!identifier || !name || !/^[a-z0-9-]+$/i.test(identifier)) return []
+    const id = 'keylabdb:' + endpoint + ':' + identifier
+    const url = keylabdb + '/en/' + endpoint
+    const credit = 'KeyLabDB'
     const common = {
-      id: 'keylabdb:' + endpoint + ':' + identifier,
-      credit: 'KeyLabDB',
-      url: keylabdb + '/en/' + endpoint,
+      id,
+      credit,
+      url,
       name,
+      databaseDetails: [{ id, title: name, label: credit, url, fields: entry }],
     }
     if (endpoint === 'switches') {
       return [
@@ -286,6 +294,10 @@ export function catalogEnricher(items: CatalogItem[]) {
     }
     fill(board, boardFields)
     fill(part, switchFields)
+    const details = new Map((build.databaseDetails ?? []).map((entry) => [entry.id, entry]))
+    for (const record of [...board, ...part])
+      for (const entry of record.databaseDetails ?? []) details.set(entry.id, entry)
+    if (details.size) enriched.databaseDetails = [...details.values()]
     if (links.size) enriched.databaseLinks = [...links.values()]
     return enriched
   }

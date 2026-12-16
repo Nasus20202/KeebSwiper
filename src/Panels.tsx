@@ -10,6 +10,7 @@ import {
   SOURCES,
   specs,
   type Build,
+  type DatabaseDetails,
   type Filters,
   type Profile,
   type Reaction,
@@ -53,6 +54,39 @@ export function Empty({
   )
 }
 
+function DatabaseFields({ fields }: { fields: DatabaseDetails['fields'] }) {
+  return (
+    <dl className="parts">
+      {Object.entries(fields).map(([label, value]) => (
+        <div key={label}>
+          <dt>{label.replaceAll('_', ' ')}</dt>
+          <dd>
+            <DatabaseValue value={value} />
+          </dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+function DatabaseValue({ value }: { value: unknown }) {
+  if (Array.isArray(value))
+    return value.length ? (
+      <ol>
+        {value.map((item, index) => (
+          <li key={index}>
+            <DatabaseValue value={item} />
+          </li>
+        ))}
+      </ol>
+    ) : (
+      'None'
+    )
+  if (value && typeof value === 'object')
+    return Object.keys(value).length ? <DatabaseFields fields={value as DatabaseDetails['fields']} /> : 'None'
+  return value == null || value === '' ? 'Unknown' : String(value)
+}
+
 export function Detail({
   build,
   back,
@@ -66,9 +100,9 @@ export function Detail({
 }) {
   const [lookup, setLookup] = useState<{ build: Build; result: Awaited<ReturnType<typeof lookupBoard>> }>()
   useEffect(() => {
-    if (build.source === 'Catalog') return
+    if (build.source === 'Catalog' && build.credit !== 'KeyboarDB') return
     let active = true
-    void lookupBoard(build).then((result) => {
+    void lookupBoard(build, true).then((result) => {
       if (active) setLookup({ build, result })
     })
     return () => {
@@ -76,6 +110,7 @@ export function Detail({
     }
   }, [build])
   const enrichment = lookup?.build === build ? lookup.result : undefined
+  const databaseDetails = [...(build.databaseDetails ?? []), ...(enrichment?.details ? [enrichment.details] : [])]
   return (
     <section className="detail">
       <button className="button secondary back" onClick={back}>
@@ -126,6 +161,18 @@ export function Detail({
           ))}
         <h2 className="section-title">Sound profile</h2>
         <p className="muted">{build.sound || 'Unknown'}</p>
+        {!!databaseDetails.length && (
+          <section>
+            <h2 className="section-title">Database details</h2>
+            {databaseDetails.map(({ id, title, label, url, fields }) => (
+              <section className="filter-group" key={id}>
+                <h3>{title}</h3>
+                <ExternalLink href={url}>{label}</ExternalLink>
+                <DatabaseFields fields={fields} />
+              </section>
+            ))}
+          </section>
+        )}
       </div>
     </section>
   )

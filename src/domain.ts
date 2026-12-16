@@ -7,6 +7,8 @@ export type Media =
   | { type: 'video'; url: string; hls?: string }
   | { type: 'embed'; url: string; thumbnail?: string }
 
+export type DatabaseDetails = { id: string; title: string; label: string; url: string; fields: Record<string, unknown> }
+
 export interface Build {
   id: string
   name: string
@@ -34,6 +36,7 @@ export interface Build {
   media?: Media
   board?: string
   databaseLinks?: { label: string; url: string }[]
+  databaseDetails?: DatabaseDetails[]
 }
 
 export interface Vote {

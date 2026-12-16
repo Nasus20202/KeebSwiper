@@ -1,8 +1,9 @@
+import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { browseCatalog, CatalogBrowser } from '../src/CatalogBrowser'
-import { parseKeyboarDB, parseKeyLabDB } from '../src/catalog'
+import { catalogEnricher, parseKeyboarDB, parseKeyLabDB } from '../src/catalog'
 import { money } from '../src/domain'
 import { Detail } from '../src/Panels'
 import { rateCatalogItem, readProfile } from '../src/persistence'
@@ -103,5 +104,32 @@ describe('catalog browser', () => {
     const superLiked = rateCatalogItem(liked, build, 'superLike')
     expect(superLiked.votes).toEqual([{ build, reaction: 'superLike' }])
     expect(superLiked.deck).toBe(profile.deck)
+  })
+
+  it('preserves and shows unmapped database fields on catalog entries and correlated posts', () => {
+    const sample = JSON.parse(readFileSync(new URL('./fixtures/keylabdb-keyboards.json', import.meta.url), 'utf8'))
+    const [item] = parseKeyLabDB(sample, 'keyboards', 1).items
+    const [listed] = parseKeyboarDB(
+      '<script type="application/json" id="kb-data">[{"id":"fixture","n":"Fixture Board","manufacturer":{"name":"Fixture Maker"},"polling_rate":1000}]</script>',
+    )
+    expect(item.databaseDetails[0].fields).toEqual(sample.keyboards[0])
+    expect(listed.databaseDetails[0].fields).toMatchObject({
+      manufacturer: { name: 'Fixture Maker' },
+      polling_rate: 1000,
+    })
+    const correlated = catalogEnricher([item])({
+      id: 'reddit:fixture',
+      source: 'Reddit',
+      credit: 'r/fixture',
+      url: 'https://www.reddit.com/r/fixture',
+      name: item.name,
+    })
+    for (const build of [correlated, { ...item, source: 'Catalog' }]) {
+      const detail = renderToStaticMarkup(createElement(Detail, { build, back: () => {}, autoSound: false }))
+      expect(detail).toContain('Database details')
+      expect(detail).toContain('manufacturer')
+      expect(detail).toContain(sample.keyboards[0].manufacturer)
+      expect(detail).toContain('https://www.keylabdb.com/en/keyboards')
+    }
   })
 })

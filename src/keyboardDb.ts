@@ -1,5 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import type { Build } from './domain'
+import type { Build, DatabaseDetails } from './domain'
 
 const listingUrl = 'https://keyboardb.com/keyboards'
 const cacheKey = 'keebswiper.keyboardb.v2'
@@ -13,7 +13,7 @@ const fields = {
   'Switch type': 'switchType',
 } as const
 type Field = (typeof fields)[keyof typeof fields]
-type BoardSpecs = Partial<Pick<Build, Field>> & { stockSwitches?: string }
+type BoardSpecs = Partial<Pick<Build, Field>> & { stockSwitches?: string; pageFields?: DatabaseDetails['fields'] }
 type Entry = { checked: number; url: string; specs: BoardSpecs | null }
 const pending = new Map<string, Promise<Entry | undefined>>()
 type BoardLink = { slug: string; name: string }
@@ -60,13 +60,23 @@ export function parseBoardPage(html: string, board: string): BoardSpecs | null {
   const titles = [...html.matchAll(/<h1(?:\s[^>]*)?>([^<>]+)<\/h1>/gi)]
   if (titles.length !== 1 || normalizeBoard(titles[0][1]) !== normalizeBoard(board)) return null
   const values = new Map<string, string | undefined>()
+  const pageFields = new Map<string, string | string[]>()
   for (const [, label, text] of html.matchAll(
-    /<tr\b[^>]*>\s*<th\b[^>]*>([^<>]+)<\/th>\s*<td\b[^>]*>([^<>]+)<\/td>/gi,
+    /<tr\b[^>]*>\s*<th\b[^>]*>([\s\S]*?)<\/th>\s*<td\b[^>]*>([\s\S]*?)<\/td>/gi,
   )) {
-    const value = text.trim()
-    values.set(label, !values.has(label) && !/^(?:not listed|unknown|n\/a|[-–—])$/i.test(value) ? value : undefined)
+    const key = label.replace(/<[^>]*>/g, '').trim()
+    const value = text
+      .replace(/<br\b[^>]*>/gi, ' / ')
+      .replace(/<[^>]*>/g, '')
+      .trim()
+    const previous = pageFields.get(key)
+    pageFields.set(
+      key,
+      previous === undefined ? value : Array.isArray(previous) ? [...previous, value] : [previous, value],
+    )
+    values.set(key, !values.has(key) && !/^(?:not listed|unknown|n\/a|[-–—])$/i.test(value) ? value : undefined)
   }
-  const specs: BoardSpecs = {}
+  const specs: BoardSpecs = { pageFields: Object.fromEntries(pageFields) }
   for (const [label, field] of Object.entries(fields)) {
     const value = values.get(label)
     if (value) specs[field] = field === 'layout' ? value.replace(/\s+\(.+\)$/, '') : value
@@ -95,9 +105,10 @@ async function fetchBoard(name: string) {
   return { checked: Date.now(), url, specs }
 }
 
-function readBoard(name: string) {
+function readBoard(name: string, includeDetails: boolean) {
   const entry = readCache()[name]
-  if (entry && Date.now() - entry.checked < ttl) return Promise.resolve(entry)
+  if (entry && Date.now() - entry.checked < ttl && (!includeDetails || !entry.specs || entry.specs.pageFields))
+    return Promise.resolve(entry)
   const active = pending.get(name)
   if (active) return active
   const lookup = fetchBoard(name)
@@ -133,12 +144,26 @@ export function fillBoardSpecs(build: Build, specs: BoardSpecs) {
   return added
 }
 
-export async function lookupBoard(build: Build) {
-  if (!isTauri() || !build.board || Object.values(fields).every((field) => build[field] != null)) return
+export async function lookupBoard(build: Build, includeDetails = false) {
+  if (!isTauri() || !build.board || (!includeDetails && Object.values(fields).every((field) => build[field] != null)))
+    return
   const name = normalizeBoard(build.board)
   if (!name.includes('-')) return
-  const entry = await readBoard(name)
+  const entry = await readBoard(name, includeDetails)
   if (!entry?.specs) return
   const added = fillBoardSpecs(build, entry.specs)
+  if (includeDetails && Object.keys(entry.specs.pageFields ?? {}).length) {
+    return {
+      url: entry.url,
+      added,
+      details: {
+        id: entry.url,
+        title: build.board + ' — product page',
+        label: 'KeyboarDB',
+        url: entry.url,
+        fields: entry.specs.pageFields!,
+      },
+    }
+  }
   if (Object.keys(added).length) return { url: entry.url, added }
 }

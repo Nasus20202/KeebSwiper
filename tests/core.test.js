@@ -195,6 +195,7 @@ it('enriches only unknown specs from an exact KeyboarDB variant', () => {
     switchType: 'TMR',
   })
   expect(parseBoardPage(html, 'Keychron Q1')).toBeNull()
+  expect(specs.pageFields['Polling rate']).toBe('1000 Hz')
   const added = fillBoardSpecs({ ...builds[0], mount: 'Top', switches: 'Custom switches' }, specs)
   expect(added).toEqual({ caseMaterial: 'Aluminium', plate: 'Aluminum' })
 })
