@@ -1,9 +1,13 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import type { Build, Recommendation } from './domain'
+import { matches, type Build, type Filters, type Recommendation } from './domain'
 
 export type CatalogItem = Omit<Build, 'source'> & {
   kind: 'keyboard' | 'switch'
   aliases?: string[]
+}
+
+export function filterCatalog(items: CatalogItem[], filters: Filters) {
+  return items.filter((item) => matches(item, filters))
 }
 
 const keyboardb = 'https://keyboardb.com/keyboards'

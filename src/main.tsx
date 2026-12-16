@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { Heart, Keyboard, Layers2, SlidersHorizontal, Sparkles, UserRound } from 'lucide-react'
-import { catalogEnricher, discoveryNames, loadCatalog, type CatalogItem } from './catalog'
+import { catalogEnricher, discoveryNames, filterCatalog, loadCatalog, type CatalogItem } from './catalog'
 import { Actions, Deck } from './Deck'
 import { matches, type Build, type Filters, type Profile, type Reaction } from './domain'
 import { learn, loadEngine } from './engine/model'
@@ -126,6 +126,7 @@ function App() {
 
   const votes = profile.votes
   const filters = profile.filters
+  const eligibleCatalog = useMemo(() => filterCatalog(catalog, filters), [catalog, filters])
   const query = manualQuery || learnedQuery(model?.affinities)
   useEffect(() => {
     setSearchFeed({ builds: [], notes: {} })
@@ -173,7 +174,7 @@ function App() {
           setModel(
             learn(
               votes.map((vote) => ({ ...vote, build: enrich(vote.build) })),
-              [...available, ...catalog],
+              [...available, ...eligibleCatalog],
             ),
           )
       })
@@ -183,7 +184,7 @@ function App() {
     return () => {
       canceled = true
     }
-  }, [votes, available, catalog, enrich])
+  }, [votes, available, eligibleCatalog, enrich])
 
   useLayoutEffect(() => {
     const page = main.current
@@ -393,7 +394,7 @@ function App() {
             modelError={modelError}
             votedIds={history}
             available={manualResults ?? available}
-            catalog={catalog}
+            catalog={eligibleCatalog}
             saved={profile.saved}
             open={showDetails}
             query={manualQuery}

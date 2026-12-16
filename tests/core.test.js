@@ -4,7 +4,7 @@ import * as tauri from '@tauri-apps/api/core'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Deck } from '../src/Deck'
-import { catalogEnricher, discoveryNames, parseKeyboarDB, parseKeyLabDB } from '../src/catalog'
+import { catalogEnricher, discoveryNames, filterCatalog, parseKeyboarDB, parseKeyLabDB } from '../src/catalog'
 import { defaultFilters, matches } from '../src/domain'
 import { initSync } from '../src/engine/generated/keeb_engine.js'
 import { learn } from '../src/engine/model'
@@ -50,6 +50,18 @@ const post = (id, data = {}) => ({
   title: 'Keyboard',
   permalink: '/r/CustomKeyboards/comments/' + id + '/',
   ...data,
+})
+
+it('excludes over-budget and filtered layouts before ranking catalog candidates', () => {
+  const filters = defaultFilters()
+  filters.max = 150
+  filters.exclude.layout = ['TKL']
+  const catalog = [
+    { ...builds[0], kind: 'keyboard' },
+    { ...builds[1], kind: 'keyboard', price: 200 },
+    { ...builds[2], kind: 'keyboard', price: 100 },
+  ]
+  expect(filterCatalog(catalog, filters).map((item) => item.id)).toEqual([builds[0].id])
 })
 
 it('correlates keyboards and switches from public listings and sanitized KeyLabDB responses', () => {

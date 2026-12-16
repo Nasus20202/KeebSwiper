@@ -74,11 +74,11 @@ export const defaultFilters = (): Filters => ({
   soundOnly: false,
 })
 
-export function hasPlayableMedia(build: Build) {
+export function hasPlayableMedia(build: Pick<Build, 'media'>) {
   return build.media?.type === 'video' || build.media?.type === 'embed'
 }
 
-export function matches(build: Build, filters: Filters) {
+export function matches(build: Omit<Build, 'source'>, filters: Filters) {
   if (filters.max < MAX_BUDGET && (build.price === undefined || build.price > filters.max)) return false
   if (filters.soundOnly && !hasPlayableMedia(build)) return false
   return FILTER_GROUPS.every(([, field]) => {
