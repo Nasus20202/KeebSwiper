@@ -82,6 +82,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
+            !target/release/bundle
             ${{ runner.temp }}/wasm-bindgen
           key: cargo-${{ matrix.runner }}-${{ runner.arch }}-${{ matrix.platform }}-${{ steps.android.outputs.versions }}-${{ hashFiles('Cargo.lock', 'package-lock.json', 'rust-toolchain.toml') }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
