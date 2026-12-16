@@ -31,7 +31,7 @@ pub struct Specs {
 }
 
 macro_rules! capture {
-    ($text:expr, $pattern:expr) => {{
+    ($text:expr, $pattern:literal) => {{
         static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new($pattern).unwrap());
         RE.captures($text)
             .and_then(|m| m.get(1))
@@ -87,31 +87,42 @@ fn sized_layout(text: &str) -> Option<&str> {
 }
 
 fn build_price(text: &str) -> Option<u32> {
-    macro_rules! amount_after {
-        ($label:literal, $end:literal) => {
-            capture!(
-                text,
-                concat!(
-                    r"(?im)", $label, r"(?:[\t ]*[:=][\t ]*|[\t ]+)(?:US)?\$[\t ]*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{2})?", $end
-                )
-            )
-            .or_else(|| {
-                capture!(
-                    text,
-                    concat!(
-                        r"(?im)", $label, r"(?:[\t ]*[:=][\t ]*|[\t ]+)([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{2})?[\t ]+USD\b", $end
-                    )
-                )
+    macro_rules! price_pattern {
+        ($label:literal) => {
+            LazyLock::new(|| {
+                Regex::new(concat!(
+                    r"(?im)", $label, r"(?:[\t ]*[:=][\t ]*|[\t ]+)",
+                    r"(?<amount>(?<dollar>(?:US)?\$[\t ]*)?(?<whole>[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)",
+                    r"(?:\.[0-9]{2})?(?<usd>[\t ]*USD\b)?)(?:$|[^\w.,]|[.,](?:$|[\t \r\n]))"
+                ))
+                .unwrap()
             })
         };
     }
+    static EXPLICIT_TOTAL: LazyLock<Regex> = price_pattern!(
+        r"(?:^|[;,:.!?–—(]|\$[0-9][0-9,.]*[\t ]+)[\t >*-]*(?:(?:build|board|keyboard)[\t ]+(?:price|cost|total)|total(?:[\t ]+(?:price|cost))?)\b"
+    );
+    static STANDALONE_PRICE: LazyLock<Regex> = price_pattern!(r"^[\t >*-]*(?:price|cost)\b");
+    static COMPONENT_QUALIFIER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)^[\t ,;:(-]*(?:(?:for|on)[\t ]+(?:the[\t ]+)?)?(?:switch(?:es)?|(?:GMK[\t ]+)?keycaps?|GMK[\t ]+set|stabilizers?|stabs|plates?|cases?|PCBs?)\b",
+        )
+        .unwrap()
+    });
 
-    amount_after!(
-        r"(?:^|[;,:.!?–—(]|\$[0-9][0-9,.]*[\t ]+)[\t >*-]*(?:(?:build|board|keyboard)[\t ]+(?:price|cost|total)|total(?:[\t ]+(?:price|cost))?)\b",
-        r"(?:$|[^\w.,]|[.,](?:$|[\t \r\n]))"
-    )
-    .or_else(|| amount_after!(r"^[\t >*-]*(?:price|cost)\b", r"\.?[\t \r]*$"))
-    .and_then(|value| value.replace(',', "").parse().ok())
+    [&*EXPLICIT_TOTAL, &*STANDALONE_PRICE]
+        .into_iter()
+        .flat_map(|pattern| pattern.captures_iter(text))
+        .find_map(|m| {
+            if m.name("dollar").is_none() && m.name("usd").is_none() {
+                return None;
+            }
+            let suffix = &text[m.name("amount")?.end()..];
+            if COMPONENT_QUALIFIER.is_match(suffix) {
+                return None;
+            }
+            m.name("whole")?.as_str().replace(',', "").parse().ok()
+        })
 }
 
 pub fn extract_specs(post: &PostText) -> Specs {
@@ -304,12 +315,29 @@ mod tests {
     }
 
     #[test]
+    fn accepts_shipping_notes_and_attached_usd_suffixes() {
+        for description in [
+            "Price: $480 including shipping",
+            "Build cost: 480USD",
+            "Price: 480USD including shipping",
+        ] {
+            let post = PostText {
+                description: description.into(),
+                ..PostText::default()
+            };
+            assert_eq!(extract_specs(&post).price, Some(480), "{description}");
+        }
+    }
+
+    #[test]
     fn leaves_inline_component_prices_unknown_without_a_build_total() {
         for description in [
             "switches $40",
             "GMK set $140, switches total $40",
             "daughter board price $40",
             "Price: $40 (switches)",
+            "Price: 40USD for the switches",
+            "Build cost: 480",
         ] {
             let post = PostText {
                 description: description.into(),
