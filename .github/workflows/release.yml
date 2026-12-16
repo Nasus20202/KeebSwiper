@@ -82,7 +82,6 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-            !target/release/bundle
             ${{ runner.temp }}/wasm-bindgen
           key: cargo-${{ matrix.runner }}-${{ runner.arch }}-${{ matrix.platform }}-${{ steps.android.outputs.versions }}-${{ hashFiles('Cargo.lock', 'package-lock.json', 'rust-toolchain.toml') }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -147,6 +146,7 @@ jobs:
           if [[ "$PLATFORM" == linux ]]; then
             config=(--config "{\"bundle\":{\"linux\":{\"rpm\":{\"release\":\"$GITHUB_RUN_NUMBER\"}}}}")
           fi
+          rm -rf target/release/bundle
           npm run tauri -- build --ci "${config[@]}" --bundles "${bundles[@]}"
           mkdir -p release-assets
           shopt -s nullglob
