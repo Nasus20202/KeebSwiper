@@ -8,10 +8,9 @@ Download the `keebswiper-web` artifact from this repository's [CI workflow](http
 
 ## Build from source
 
-Install Node.js 24 LTS with npm, and a current stable Rust toolchain:
+Install Node.js 26.15.0 LTS with npm and Rustup. Rustup uses the pinned Rust toolchain and components from `rust-toolchain.toml`.
 
 ```sh
-rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --locked --version 0.2.130
 npm ci
 npm run dev       # http://localhost:1420
@@ -57,10 +56,10 @@ The engine trains an online logistic regression model on each build's known feat
 
 ### Content sources
 
-| Source | Configuration | Limits |
-| --- | --- | --- |
-| Reddit | Comma-separated subreddits; optional approved Reddit installed-app client ID in Tauri | Public JSON can be blocked (including on some datacenter networks or by browser CORS). The optional native OAuth path requests a read token. It requires an approved Reddit app and has not been verified with real credentials. |
-| YouTube Shorts | Search phrase, optional channel IDs or @handles, and optional YouTube Data API key | Tauri searches the public Shorts pages without a key and uses channel RSS for descriptions when available. The public page format can change. In the web build, YouTube discovery requires an API key; the API's short-duration filter can also return short regular videos. |
+| Source         | Configuration                                                                         | Limits                                                                                                                                                                                                                                                                       |
+| -------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reddit         | Comma-separated subreddits; optional approved Reddit installed-app client ID in Tauri | Public JSON can be blocked (including on some datacenter networks or by browser CORS). The optional native OAuth path requests a read token. It requires an approved Reddit app and has not been verified with real credentials.                                             |
+| YouTube Shorts | Search phrase, optional channel IDs or @handles, and optional YouTube Data API key    | Tauri searches the public Shorts pages without a key and uses channel RSS for descriptions when available. The public page format can change. In the web build, YouTube discovery requires an API key; the API's short-duration filter can also return short regular videos. |
 
 No catalog photos, clips, or typing recordings are bundled. The app parses details from post text; a field stays **Unknown** when it isn't stated. Reddit galleries can contain multiple photos, and Reddit video uses HLS audio when available. Browsers and providers can block autoplay with sound; use the player or open the original post if necessary.
 
@@ -71,10 +70,13 @@ No catalog photos, clips, or typing recordings are bundled. The app parses detai
 ```sh
 cargo fmt --all --check
 cargo test --locked -p keeb-engine
+npm run format:check
+npm run lint
 npm test
 npm run build
 npm run icons
-cargo check --locked -p keebswiper
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo clippy --locked -p keeb-engine --target wasm32-unknown-unknown -- -D warnings
 ```
 
 CI verifies that Tauri can generate the Android project from a clean checkout. Launcher icons are generated from `design/icon.svg` before Tauri CLI commands and desktop checks. See [Discovery](openspec/specs/discovery/spec.md) and [Taste profile](openspec/specs/taste-profile/spec.md) for the OpenSpec requirements.
