@@ -2,7 +2,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { Build } from './domain'
 
 const listingUrl = 'https://keyboardb.com/keyboards'
-const cacheKey = 'keebswiper.keyboardb.v1'
+const cacheKey = 'keebswiper.keyboardb.v2'
 const ttl = 24 * 60 * 60 * 1000
 const fields = {
   Size: 'layout',
@@ -14,8 +14,8 @@ const fields = {
 } as const
 type Field = (typeof fields)[keyof typeof fields]
 type BoardSpecs = Partial<Pick<Build, Field>> & { stockSwitches?: string }
-type Entry = { checked: number; specs: BoardSpecs | null }
-const pending = new Map<string, Promise<BoardSpecs | null>>()
+type Entry = { checked: number; url: string; specs: BoardSpecs | null }
+const pending = new Map<string, Promise<Entry | undefined>>()
 type BoardLink = { slug: string; name: string }
 let listing: { expires: number; boards: BoardLink[] } | undefined
 let listingRequest: Promise<BoardLink[]> | undefined
@@ -83,27 +83,38 @@ function readCache(): Record<string, Entry> {
   }
 }
 
-function readBoard(url: string, board: string) {
-  const entry = readCache()[url]
-  if (entry && Date.now() - entry.checked < ttl) return Promise.resolve(entry.specs)
-  const active = pending.get(url)
-  if (active) return active
-  const lookup = invoke<string>('source_request', { url })
-    .then((html) => parseBoardPage(html, board))
+async function fetchBoard(name: string) {
+  const matches = new Set(
+    (await readListing()).filter((board) => normalizeBoard(board.name) === name).map((board) => board.slug),
+  )
+  if (matches.size !== 1) return
+  const url = listingUrl + '/' + [...matches][0]
+  const specs = await invoke<string>('source_request', { url })
+    .then((html) => parseBoardPage(html, name))
     .catch(() => null)
-    .then((specs) => {
+  return { checked: Date.now(), url, specs }
+}
+
+function readBoard(name: string) {
+  const entry = readCache()[name]
+  if (entry && Date.now() - entry.checked < ttl) return Promise.resolve(entry)
+  const active = pending.get(name)
+  if (active) return active
+  const lookup = fetchBoard(name)
+    .then((entry) => {
+      if (!entry) return
       try {
         const cache = readCache()
-        delete cache[url]
-        cache[url] = { checked: Date.now(), specs }
+        delete cache[name]
+        cache[name] = entry
         localStorage.setItem(cacheKey, JSON.stringify(Object.fromEntries(Object.entries(cache).slice(-128))))
       } catch {
         // Lookup still works when storage is unavailable.
       }
-      return specs
+      return entry
     })
-    .finally(() => pending.delete(url))
-  pending.set(url, lookup)
+    .finally(() => pending.delete(name))
+  pending.set(name, lookup)
   return lookup
 }
 
@@ -126,13 +137,8 @@ export async function lookupBoard(build: Build) {
   if (!isTauri() || !build.board || Object.values(fields).every((field) => build[field] != null)) return
   const name = normalizeBoard(build.board)
   if (!name.includes('-')) return
-  const matches = new Set(
-    (await readListing()).filter((board) => normalizeBoard(board.name) === name).map((board) => board.slug),
-  )
-  if (matches.size !== 1) return
-  const url = listingUrl + '/' + [...matches][0]
-  const specs = await readBoard(url, build.board)
-  if (!specs) return
-  const added = fillBoardSpecs(build, specs)
-  if (Object.keys(added).length) return { url, added }
+  const entry = await readBoard(name)
+  if (!entry?.specs) return
+  const added = fillBoardSpecs(build, entry.specs)
+  if (Object.keys(added).length) return { url: entry.url, added }
 }

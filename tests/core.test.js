@@ -136,6 +136,29 @@ it('resolves a variant through KeyboarDB even when the listing slug differs from
   }
 })
 
+it('uses fresh on-device board specs without consulting KeyboarDB', async () => {
+  const url = 'https://keyboardb.com/keyboards/keychron-q1-he'
+  const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
+  const invoke = vi.spyOn(tauri, 'invoke').mockRejectedValue(new Error('offline'))
+  const storage = {
+    getItem: vi
+      .fn()
+      .mockReturnValue(JSON.stringify({ 'keychron-q1-he': { url, checked: Date.now(), specs: { mount: 'Gasket' } } })),
+  }
+  vi.stubGlobal('localStorage', storage)
+  try {
+    await expect(lookupBoard({ ...builds[0], board: 'Keychron Q1 HE' })).resolves.toEqual({
+      url,
+      added: { mount: 'Gasket' },
+    })
+    expect(invoke).not.toHaveBeenCalled()
+  } finally {
+    vi.unstubAllGlobals()
+    native.mockRestore()
+    invoke.mockRestore()
+  }
+})
+
 it('offers removal for saved builds that are no longer suggestions', () => {
   const html = renderToStaticMarkup(
     createElement(Suggestions, {
