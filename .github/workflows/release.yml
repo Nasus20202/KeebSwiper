@@ -63,7 +63,7 @@ jobs:
         with:
           distribution: temurin
           # renovate: datasource=java-version depName=java-temurin-jdk
-          java-version: '17.0.21'
+          java-version: '17.0.21+100000002'
       - name: Set up Android SDK and NDK
         if: matrix.platform == 'android'
         id: android
