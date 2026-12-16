@@ -10,7 +10,7 @@ export type Media =
 export interface Build {
   id: string
   name: string
-  source: SocialSource
+  source: SocialSource | 'Catalog'
   redditFeed?: string
   credit: string
   url: string

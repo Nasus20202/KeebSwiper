@@ -35,6 +35,7 @@ const subredditNames = (input: string) =>
 const youtubeId = /^[\w-]{11}$/
 
 export function sourceIncludesBuild(config: SourcesConfig, build: Build) {
+  if (build.source === 'Catalog') return false
   if (!config[build.source]?.enabled) return false
   if (build.source !== 'Reddit') return true
   const subreddit = build.url?.match(/^https:\/\/www\.reddit\.com\/r\/(\w+)\/comments\//i)?.[1].toLowerCase()

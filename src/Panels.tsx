@@ -12,6 +12,7 @@ import {
   type Build,
   type Filters,
   type Profile,
+  type Reaction,
   type Vote,
 } from './domain'
 import { ExternalLink } from './ExternalLink'
@@ -52,9 +53,20 @@ export function Empty({
   )
 }
 
-export function Detail({ build, back, autoSound }: { build: Build; back: () => void; autoSound: boolean }) {
+export function Detail({
+  build,
+  back,
+  autoSound,
+  catalogRating,
+}: {
+  build: Build
+  back: () => void
+  autoSound: boolean
+  catalogRating?: { reaction?: Reaction; rate: (reaction: Exclude<Reaction, 'reject'>) => void }
+}) {
   const [lookup, setLookup] = useState<{ build: Build; result: Awaited<ReturnType<typeof lookupBoard>> }>()
   useEffect(() => {
+    if (build.source === 'Catalog') return
     let active = true
     void lookupBoard(build).then((result) => {
       if (active) setLookup({ build, result })
@@ -69,15 +81,33 @@ export function Detail({ build, back, autoSound }: { build: Build; back: () => v
       <button className="button secondary back" onClick={back}>
         ← Back
       </button>
-      <Media key={build.id} build={build} controls autoSound={autoSound} />
+      {build.source !== 'Catalog' && <Media key={build.id} build={build} controls autoSound={autoSound} />}
       <div className="panel">
         <div className="heading-row">
           <h1>{build.name}</h1>
           {build.price !== undefined && <span className="chip">~{money(build.price)}</span>}
         </div>
         <ExternalLink href={build.url}>{build.credit}</ExternalLink>
+        {catalogRating && (
+          <div className="button-row">
+            <button
+              className="button secondary"
+              aria-pressed={catalogRating.reaction === 'like'}
+              onClick={() => catalogRating.rate('like')}
+            >
+              Like
+            </button>
+            <button
+              className="button secondary"
+              aria-pressed={catalogRating.reaction === 'superLike'}
+              onClick={() => catalogRating.rate('superLike')}
+            >
+              Super like
+            </button>
+          </div>
+        )}
         {build.blurb && <p className="blurb">{build.blurb}</p>}
-        <h2 className="section-title">Build specs</h2>
+        <h2 className="section-title">{build.source === 'Catalog' ? 'Specifications' : 'Build specs'}</h2>
         <dl className="specs">
           {specs({ ...build, ...enrichment?.added }).map(([label, value]) => (
             <div key={label}>

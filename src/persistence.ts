@@ -73,6 +73,18 @@ export function addVote(votes: Vote[], vote: Vote) {
   return votes.some((previous) => previous.build.id === vote.build.id) ? votes : [...votes, vote]
 }
 
+export function rateCatalogItem(profile: LocalProfile, build: Build, reaction: Exclude<Vote['reaction'], 'reject'>) {
+  if (
+    build.source !== 'Catalog' ||
+    profile.votes.some((vote) => vote.build.id === build.id && vote.reaction === reaction)
+  )
+    return profile
+  return {
+    ...profile,
+    votes: [...profile.votes.filter((vote) => vote.build.id !== build.id), { build, reaction }],
+  }
+}
+
 export function undoVote(profile: LocalProfile, votedBuild: Build, resolve = (build: Build) => build) {
   const build = resolve(votedBuild)
   if (!sourceIncludesBuild(profile.sources, build) || !matches(build, profile.filters)) return profile
