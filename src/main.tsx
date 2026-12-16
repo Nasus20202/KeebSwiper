@@ -67,6 +67,7 @@ function App() {
   const [modelError, setModelError] = useState(false)
   const [toast, setToast] = useState('')
   const main = useRef<HTMLElement>(null)
+  const catalogScroll = useRef(0)
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const currentProfile = useRef(profile)
   const pendingChanges = useRef<ProfileChange[]>([])
@@ -202,7 +203,7 @@ function App() {
   useLayoutEffect(() => {
     const page = main.current
     if (!page) return
-    page.scrollTop = 0
+    page.scrollTop = tab === 'Catalog' && !detail ? catalogScroll.current : 0
     if (typeof document.startViewTransition === 'function' || reduceMotion()) return
     const animation = page.animate(
       [
@@ -332,6 +333,7 @@ function App() {
     setToast('')
     if (next === tab && !detail) return
     transitionPage(() => {
+      if (next !== tab) catalogScroll.current = 0
       setDetail(undefined)
       setConfirmReset(false)
       setTab(next)
@@ -339,7 +341,10 @@ function App() {
   }
 
   function showDetails(build?: Build) {
-    transitionPage(() => setDetail(build))
+    transitionPage(() => {
+      if (tab === 'Catalog' && build && !detail) catalogScroll.current = main.current?.scrollTop ?? 0
+      setDetail(build)
+    })
   }
 
   function vote(build: Build, reaction: Reaction) {
