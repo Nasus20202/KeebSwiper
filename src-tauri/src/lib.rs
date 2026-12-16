@@ -1,19 +1,60 @@
 use std::time::Duration;
 use tauri_plugin_opener::OpenerExt;
 
+// Public WEB client context for anonymous YouTube search.
+const YOUTUBE_WEB_CLIENT: (&str, &str) = ("WEB", "2.20261215.00.00");
+
+#[tauri::command]
+async fn youtube_shorts_search(
+    client: tauri::State<'_, reqwest::Client>,
+    query: String,
+    continuation: Option<String>,
+) -> Result<String, String> {
+    let mut body = serde_json::json!({
+        "context": { "client": { "clientName": YOUTUBE_WEB_CLIENT.0, "clientVersion": YOUTUBE_WEB_CLIENT.1, "hl": "en" } }
+    });
+    match continuation {
+        Some(token)
+            if !token.is_empty()
+                && token.len() <= 8192
+                && token
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_=+/%".contains(&b)) =>
+        {
+            body["continuation"] = token.into();
+        }
+        None if !query.trim().is_empty() && query.chars().count() <= 256 => {
+            body["query"] = query.into();
+            body["params"] = "EgQQCRAM".into();
+        }
+        _ => return Err("Invalid YouTube Shorts search".into()),
+    }
+    let response = client
+        .post("https://www.youtube.com/youtubei/v1/search")
+        .json(&body)
+        .send()
+        .await
+        .map_err(|_| "Could not connect to YouTube search")?;
+    source_body(response).await
+}
+
 #[tauri::command]
 async fn reddit_access_token(
     client: tauri::State<'_, reqwest::Client>,
     client_id: String,
+    device_id: String,
 ) -> Result<serde_json::Value, String> {
     if !slug(&client_id, 64) {
         return Err("Invalid Reddit client ID".into());
+    }
+    if !(20..=50).contains(&device_id.len()) || !slug(&device_id, 50) {
+        return Err("Invalid Reddit device ID".into());
     }
     let response = client
         .post("https://www.reddit.com/api/v1/access_token")
         .basic_auth(client_id, Some(""))
         .header("Content-Type", "application/x-www-form-urlencoded")
-        .body("grant_type=https%3A%2F%2Foauth.reddit.com%2Fgrants%2Finstalled_client&device_id=DO_NOT_TRACK_THIS_DEVICE&scope=read")
+        .body(format!("grant_type=https%3A%2F%2Foauth.reddit.com%2Fgrants%2Finstalled_client&device_id={device_id}&scope=read"))
         .send()
         .await
         .map_err(|_| "Could not connect to Reddit OAuth")?;
@@ -208,6 +249,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             source_request,
+            youtube_shorts_search,
             reddit_access_token,
             open_external
         ])

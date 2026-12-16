@@ -20,6 +20,7 @@ import {
   learnedQuery,
   mixBuilds,
   pagingTarget,
+  parseInnerTubeShorts,
   parseRedditPosts,
   parseYouTubeShorts,
   sourceIncludesBuild,
@@ -195,6 +196,7 @@ it('enriches only unknown specs from an exact KeyboarDB variant', () => {
     switchType: 'TMR',
   })
   expect(parseBoardPage(html, 'Keychron Q1')).toBeNull()
+  expect(specs.pageFields['Polling rate']).toBe('1000 Hz')
   const added = fillBoardSpecs({ ...builds[0], mount: 'Top', switches: 'Custom switches' }, specs)
   expect(added).toEqual({ caseMaterial: 'Aluminium', plate: 'Aluminum' })
 })
@@ -481,6 +483,113 @@ describe('the deck', () => {
 })
 
 describe('configured sources', () => {
+  it('loads and paginates native InnerTube Shorts, preserving available metadata', async () => {
+    const fixture = readFileSync(new URL('./fixtures/youtube-innertube-shorts.json', import.meta.url), 'utf8')
+    const [short] = parseInnerTubeShorts(JSON.parse(fixture)).builds
+    expect(short).toMatchObject({
+      id: 'youtube:abcdefghijk',
+      name: 'Keyboard sound comparison',
+      views: '2K views',
+      media: { thumbnail: 'https://i.ytimg.com/vi/abcdefghijk/oardefault.jpg' },
+    })
+    expect(short.duration).toBeUndefined()
+    const continuation = {
+      onResponseReceivedCommands: [
+        {
+          appendContinuationItemsAction: {
+            continuationItems: [
+              {
+                videoRenderer: {
+                  videoId: 'zyxwvutsrqp',
+                  title: { runs: [{ text: 'A second Short' }] },
+                  lengthText: { simpleText: '0:45' },
+                  viewCountText: { simpleText: '123 views' },
+                  navigationEndpoint: { reelWatchEndpoint: { videoId: 'zyxwvutsrqp' } },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    }
+    const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
+    const invoke = vi
+      .spyOn(tauri, 'invoke')
+      .mockResolvedValueOnce(fixture)
+      .mockResolvedValueOnce(JSON.stringify(continuation))
+    try {
+      const config = defaultSources()
+      config.Reddit.enabled = false
+      const feed = await fetchFeed(config, new AbortController().signal, 'keyboard sounds')
+      expect(feed.builds.map((build) => build.id)).toEqual(['youtube:abcdefghijk'])
+      const page = await feed.more()
+      expect(page.builds).toMatchObject([{ id: 'youtube:zyxwvutsrqp', duration: '0:45', views: '123 views' }])
+      expect(page.more).toBeUndefined()
+      expect(invoke.mock.calls).toEqual([
+        ['youtube_shorts_search', { query: 'keyboard sounds', continuation: undefined }],
+        ['youtube_shorts_search', { query: 'keyboard sounds', continuation: 'fixture-page-2' }],
+      ])
+    } finally {
+      native.mockRestore()
+      invoke.mockRestore()
+    }
+  })
+
+  it('falls back to public-page search when native InnerTube is unavailable', async () => {
+    const fixture = readFileSync(new URL('./fixtures/youtube-innertube-shorts.json', import.meta.url), 'utf8')
+    const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
+    const invoke = vi
+      .spyOn(tauri, 'invoke')
+      .mockRejectedValueOnce(new Error('HTTP 503'))
+      .mockResolvedValueOnce('<script>var ytInitialData = ' + fixture + ';</script>')
+    try {
+      const config = defaultSources()
+      config.Reddit.enabled = false
+      const feed = await fetchFeed(config, new AbortController().signal, 'keyboard sounds')
+      expect(feed.builds.map((build) => build.id)).toEqual(['youtube:abcdefghijk'])
+      expect(invoke.mock.calls.map(([command]) => command)).toEqual(['youtube_shorts_search', 'source_request'])
+    } finally {
+      native.mockRestore()
+      invoke.mockRestore()
+    }
+  })
+
+  it('keeps InnerTube continuations on empty pages but stops after two consecutive follow-ups', async () => {
+    const fixture = readFileSync(new URL('./fixtures/youtube-innertube-shorts.json', import.meta.url), 'utf8')
+    const empty = (token) => ({
+      contents: [{ continuationItemRenderer: { continuationEndpoint: { continuationCommand: { token } } } }],
+    })
+    const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
+    const invoke = vi.spyOn(tauri, 'invoke').mockImplementation(async (command, { continuation }) => {
+      if (command === 'source_request') return ''
+      if (continuation === 'first-empty') return fixture
+      const next = { 'fixture-page-2': 'page-3', 'page-3': 'page-4', 'page-4': 'page-5' }
+      return JSON.stringify(empty(next[continuation] ?? 'first-empty'))
+    })
+    try {
+      const config = defaultSources()
+      config.Reddit.enabled = false
+      const first = await fetchFeed(config, new AbortController().signal, 'keyboard sounds')
+      expect(first.builds).toEqual([])
+      const found = await first.more()
+      expect(found.builds.map((build) => build.id)).toEqual(['youtube:abcdefghijk'])
+      const emptyPage = await found.more()
+      expect(emptyPage.builds).toEqual([])
+      const secondEmptyPage = await emptyPage.more()
+      expect(secondEmptyPage.builds).toEqual([])
+      const lastPage = await secondEmptyPage.more()
+      expect(lastPage.more).toBeUndefined()
+      expect(
+        invoke.mock.calls
+          .filter(([command]) => command === 'youtube_shorts_search')
+          .map(([, args]) => args.continuation),
+      ).toEqual([undefined, 'first-empty', 'fixture-page-2', 'page-3', 'page-4'])
+    } finally {
+      native.mockRestore()
+      invoke.mockRestore()
+    }
+  })
+
   it('keeps posts and restored cards from an aggregate Reddit feed', () => {
     for (const aggregate of ['all', 'popular']) {
       const sources = defaultSources()
@@ -722,13 +831,66 @@ describe('configured sources', () => {
       config.redditClientId = 'fixture-client'
       config['YouTube Shorts'].enabled = false
       const feed = await fetchFeed(config, new AbortController().signal)
-      expect(invoke).toHaveBeenNthCalledWith(1, 'reddit_access_token', { clientId: 'fixture-client' })
+      expect(invoke).toHaveBeenNthCalledWith(1, 'reddit_access_token', {
+        clientId: 'fixture-client',
+        deviceId: 'DO_NOT_TRACK_THIS_DEVICE',
+      })
       expect(invoke).toHaveBeenNthCalledWith(2, 'source_request', expect.objectContaining({ bearer: undefined }))
       expect(feed.notes.Reddit).toContain('Reddit OAuth unavailable (HTTP 403); trying public listings.')
       expect(feed.notes.Reddit).toContain('Requests from this network were blocked.')
     } finally {
       invoke.mockRestore()
       native.mockRestore()
+    }
+  })
+
+  it('reuses the device ID while caching and refreshing an approved Reddit app token', async () => {
+    const native = vi.spyOn(tauri, 'isTauri').mockReturnValue(true)
+    const storage = new Map()
+    vi.stubGlobal('localStorage', {
+      getItem: (key) => storage.get(key),
+      setItem: (key, value) => storage.set(key, value),
+    })
+    let time = 1_000
+    let issued = 0
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => time)
+    const invoke = vi
+      .spyOn(tauri, 'invoke')
+      .mockImplementation(async (command) =>
+        command === 'reddit_access_token'
+          ? { access_token: 'fixture-token-' + ++issued, expires_in: 120 }
+          : { status: 200, body: JSON.stringify(listing([])) },
+      )
+    try {
+      const config = defaultSources()
+      config.Reddit.input = 'CustomKeyboards'
+      config.redditClientId = 'approved-fixture'
+      config['YouTube Shorts'].enabled = false
+      const signal = new AbortController().signal
+      const first = await fetchFeed(config, signal)
+      await fetchFeed(config, signal, 'gasket')
+      time += 61_000
+      await fetchFeed(config, signal)
+      const grants = invoke.mock.calls.filter(([command]) => command === 'reddit_access_token')
+      expect(grants).toEqual([
+        ['reddit_access_token', { clientId: 'approved-fixture', deviceId: expect.stringMatching(/^[a-f0-9]{32}$/) }],
+        grants[0],
+      ])
+      expect(
+        invoke.mock.calls
+          .filter(([command]) => command === 'source_request')
+          .map(([, args]) => [new URL(args.url).origin, new URL(args.url).pathname, args.bearer]),
+      ).toEqual([
+        ['https://oauth.reddit.com', '/r/CustomKeyboards/hot', 'fixture-token-1'],
+        ['https://oauth.reddit.com', '/r/CustomKeyboards/search', 'fixture-token-1'],
+        ['https://oauth.reddit.com', '/r/CustomKeyboards/hot', 'fixture-token-2'],
+      ])
+      expect(first.redditAttempts).toEqual(['oauth.reddit.com/r/CustomKeyboards/hot (HTTP 200)'])
+    } finally {
+      invoke.mockRestore()
+      now.mockRestore()
+      native.mockRestore()
+      vi.unstubAllGlobals()
     }
   })
 
@@ -756,6 +918,7 @@ describe('configured sources', () => {
       config.youtubeKey = 'test'
       const result = await fetchFeed(config, new AbortController().signal)
       expect(result.builds.map((build) => build.name)).toEqual(['Channel Short', 'API result'])
+      expect(invoke.mock.calls.some(([command]) => command === 'youtube_shorts_search')).toBe(false)
       expect(invoke.mock.calls.some(([, { url }]) => url.includes('/feeds/videos.xml'))).toBe(true)
       expect(result.more).toBeTypeOf('function')
     } finally {

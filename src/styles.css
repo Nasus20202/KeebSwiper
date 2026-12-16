@@ -169,7 +169,8 @@ main {
 .bottom {
   flex: none;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   background: var(--bg);
   border-top: 1px solid var(--border);
   padding-bottom: env(safe-area-inset-bottom);
@@ -623,6 +624,42 @@ main {
 }
 .filter-group button.chip {
   min-height: 34px;
+}
+.catalog-filters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-block: 8px;
+}
+.catalog-filters label:first-child {
+  grid-column: 1 / -1;
+}
+.catalog-filters label {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+.catalog-filters :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: inherit;
+}
+.catalog-list {
+  list-style: none;
+  padding: 0;
+}
+.catalog-row {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  text-align: start;
+}
+.detail .button[aria-pressed='true'] {
+  border-color: var(--accent);
 }
 .chip[aria-pressed='true'] {
   background: #452439;

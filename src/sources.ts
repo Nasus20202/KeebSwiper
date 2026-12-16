@@ -35,6 +35,7 @@ const subredditNames = (input: string) =>
 const youtubeId = /^[\w-]{11}$/
 
 export function sourceIncludesBuild(config: SourcesConfig, build: Build) {
+  if (build.source === 'Catalog') return false
   if (!config[build.source]?.enabled) return false
   if (build.source !== 'Reddit') return true
   const subreddit = build.url?.match(/^https:\/\/www\.reddit\.com\/r\/(\w+)\/comments\//i)?.[1].toLowerCase()
@@ -184,6 +185,8 @@ function youtubeClip(
     thumbnail?: string
     description?: string
     shorts?: boolean
+    duration?: string
+    views?: string
   } = {},
 ): Build {
   return {
@@ -193,6 +196,8 @@ function youtubeClip(
     credit: options.credit || 'YouTube',
     url: 'https://www.youtube.com/' + (options.shorts === false ? 'watch?v=' : 'shorts/') + id,
     blurb: options.description?.slice(0, 1500),
+    ...(options.duration ? { duration: options.duration } : {}),
+    ...(options.views ? { views: options.views } : {}),
     media: {
       type: 'embed',
       url: 'https://www.youtube-nocookie.com/embed/' + id + '?playsinline=1',
@@ -203,7 +208,11 @@ function youtubeClip(
 }
 
 interface ShortsLockup {
-  overlayMetadata?: { primaryText?: { content?: string } }
+  overlayMetadata?: {
+    primaryText?: { content?: string }
+    secondRow?: { metadataParts?: { text?: { content?: string } }[] }
+  }
+  thumbnailViewModel?: { thumbnailViewModel?: { image?: { sources?: { url?: string }[] } } }
   onTap?: {
     innertubeCommand?: {
       reelWatchEndpoint?: {
@@ -212,6 +221,86 @@ interface ShortsLockup {
       }
     }
   }
+}
+
+function parseShortsLockup(lockup: ShortsLockup, credit?: string) {
+  const video = lockup.onTap?.innertubeCommand?.reelWatchEndpoint
+  const id = video?.videoId
+  const title = lockup.overlayMetadata?.primaryText?.content
+  if (typeof id !== 'string' || !youtubeId.test(id) || typeof title !== 'string') return
+  const metadata = lockup.overlayMetadata?.secondRow?.metadataParts?.flatMap((part) =>
+    typeof part.text?.content === 'string' ? part.text.content.split(' · ') : [],
+  )
+  return youtubeClip(id, title, {
+    credit,
+    thumbnail:
+      video?.thumbnail?.thumbnails?.[0]?.url ?? lockup.thumbnailViewModel?.thumbnailViewModel?.image?.sources?.[0]?.url,
+    duration: metadata?.find((text) => /^(?:\d+:)?\d{1,2}:\d\d$/.test(text)),
+    views: metadata?.find((text) => /\bviews?$/i.test(text)),
+  })
+}
+
+type YouTubeText = { simpleText?: string; runs?: { text?: string }[] }
+
+function youtubeText(value?: YouTubeText) {
+  return value?.simpleText || value?.runs?.map((run) => run.text ?? '').join('')
+}
+
+function parseShortsVideo(video: {
+  videoId?: string
+  title?: YouTubeText
+  thumbnail?: { thumbnails?: { url?: string }[] }
+  lengthText?: YouTubeText
+  viewCountText?: YouTubeText
+  shortViewCountText?: YouTubeText
+  navigationEndpoint?: { reelWatchEndpoint?: unknown; commandMetadata?: { webCommandMetadata?: { url?: string } } }
+}) {
+  const id = video.videoId
+  const title = youtubeText(video.title)
+  if (!id || !youtubeId.test(id) || !title) return
+  const endpoint = video.navigationEndpoint
+  if (
+    !endpoint?.reelWatchEndpoint &&
+    endpoint?.commandMetadata?.webCommandMetadata?.url?.split(/[?#]/)[0] !== '/shorts/' + id
+  )
+    return
+  return youtubeClip(id, title, {
+    thumbnail: video.thumbnail?.thumbnails?.[0]?.url,
+    duration: youtubeText(video.lengthText),
+    views: youtubeText(video.viewCountText) || youtubeText(video.shortViewCountText),
+  })
+}
+
+export function parseInnerTubeShorts(response: unknown) {
+  const data = response as {
+    contents?: unknown
+    onResponseReceivedCommands?: unknown
+    onResponseReceivedActions?: unknown
+  } | null
+  const pending = [data?.onResponseReceivedActions, data?.onResponseReceivedCommands, data?.contents]
+  const videos = new Map<string, Build>()
+  let next: string | undefined
+  while (pending.length) {
+    const value = pending.pop()
+    if (!value || typeof value !== 'object') continue
+    const node = value as {
+      shortsLockupViewModel?: ShortsLockup
+      videoRenderer?: Parameters<typeof parseShortsVideo>[0]
+      continuationItemRenderer?: { continuationEndpoint?: { continuationCommand?: { token?: unknown } } }
+    }
+    if (node.shortsLockupViewModel || node.videoRenderer) {
+      const build = node.shortsLockupViewModel
+        ? parseShortsLockup(node.shortsLockupViewModel)
+        : parseShortsVideo(node.videoRenderer!)
+      if (build && !videos.has(build.id)) videos.set(build.id, build)
+    } else if (node.continuationItemRenderer) {
+      const token = node.continuationItemRenderer.continuationEndpoint?.continuationCommand?.token
+      if (typeof token === 'string' && token) next ??= token
+    } else {
+      for (const child of Object.values(node).reverse()) pending.push(child)
+    }
+  }
+  return { builds: [...videos.values()], next }
 }
 
 export function parseYouTubeShorts(html: string, credit?: string): Build[] {
@@ -229,12 +318,10 @@ export function parseYouTubeShorts(html: string, credit?: string): Build[] {
       for (const child of Object.values(node).reverse()) pending.push(child)
       continue
     }
-    const video = lockup.onTap?.innertubeCommand?.reelWatchEndpoint
-    const id = video?.videoId
-    const title = lockup.overlayMetadata?.primaryText?.content
-    if (typeof id === 'string' && youtubeId.test(id) && !seen.has(id) && typeof title === 'string') {
-      seen.add(id)
-      builds.push(youtubeClip(id, title, { credit, thumbnail: video?.thumbnail?.thumbnails?.[0]?.url }))
+    const build = parseShortsLockup(lockup, credit)
+    if (build && !seen.has(build.id)) {
+      seen.add(build.id)
+      builds.push(build)
     }
   }
   return builds
@@ -307,16 +394,34 @@ type SourceResult = {
   redditAttempts?: string[]
 }
 
-let oauth: { id: string; expires: number; token: Promise<string> } | undefined
+const deviceIdKey = 'keebswiper.reddit.deviceId'
+function redditDeviceId() {
+  try {
+    const saved = localStorage.getItem(deviceIdKey)
+    if (saved && /^[a-f0-9]{32}$/.test(saved)) return saved
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+      byte.toString(16).padStart(2, '0'),
+    ).join('')
+    localStorage.setItem(deviceIdKey, id)
+    return id
+  } catch {
+    return 'DO_NOT_TRACK_THIS_DEVICE'
+  }
+}
+
+let oauth: { id: string; expires: number; token: Promise<string>; accessToken?: string } | undefined
 function redditToken(id: string) {
   if (oauth?.id === id && oauth.expires > Date.now()) return oauth.token
-  const entry = {
+  const entry: NonNullable<typeof oauth> = {
     id,
     expires: Infinity,
-    token: invoke<{ access_token: string; expires_in?: number }>('reddit_access_token', { clientId: id })
+    token: invoke<{ access_token: string; expires_in?: number }>('reddit_access_token', {
+      clientId: id,
+      deviceId: redditDeviceId(),
+    })
       .then((result) => {
         entry.expires = Date.now() + Math.max(0, (result.expires_in ?? 3600) - 60) * 1000
-        return result.access_token
+        return (entry.accessToken = result.access_token)
       })
       .catch((error: unknown) => {
         if (oauth === entry) oauth = undefined
@@ -394,6 +499,7 @@ async function reddit(
         } catch (error) {
           signal.throwIfAborted()
           const http = failure(error).replace(/[()]/g, '').trim()
+          if (http === 'HTTP 401' && bearer && oauth?.id === clientId && oauth.accessToken === bearer) oauth = undefined
           errors.push(http)
           attempts.push(label + ' (' + (http || (status ? status + ', invalid response' : 'request failed')) + ')')
           if (http === 'HTTP 429') break
@@ -467,7 +573,7 @@ async function youtube(
   let search: SourceResult | undefined
   let note = ''
   let apiSucceeded = false
-  if (key && phrase) {
+  if (key && phrase && !cursors?.inner) {
     try {
       const result = await json(
         endpoint('https://www.googleapis.com/youtube/v3/search', {
@@ -497,8 +603,6 @@ async function youtube(
       note = 'YouTube: The API is unavailable. Check your key or quota.'
     }
   }
-  if (cursors)
-    return search ?? { builds: [], note: note || 'No additional YouTube results.', unavailable: !apiSucceeded }
   if (!native)
     return (
       search ?? {
@@ -509,13 +613,44 @@ async function youtube(
           : note || 'YouTube: Enter a search phrase in Sources.',
       }
     )
+  let innerSucceeded = false
+  let innerCursors: Record<string, string> | undefined
+  if (!search && phrase && (!cursors || cursors.inner)) {
+    try {
+      signal.throwIfAborted()
+      const raw = await invoke<string>('youtube_shorts_search', { query: phrase, continuation: cursors?.inner })
+      const { builds, next } = parseInnerTubeShorts(JSON.parse(raw))
+      innerSucceeded = true
+      const emptyPages = builds.length ? 0 : Number(cursors?.emptyPages ?? 0) + 1
+      if (next && next !== cursors?.inner && emptyPages <= 2)
+        innerCursors = { inner: next, emptyPages: String(emptyPages) }
+      if (builds.length) {
+        search = {
+          builds,
+          note: builds.length + ' YouTube Shorts loaded.',
+          cursors: innerCursors,
+        }
+      }
+    } catch {
+      note ||= 'YouTube: Could not load Shorts. Try again later.'
+    }
+  }
+  if (cursors)
+    return (
+      search ?? {
+        builds: [],
+        note: note || (innerCursors ? 'No Shorts on this page.' : 'No additional YouTube results.'),
+        unavailable: !apiSucceeded && !innerSucceeded,
+        cursors: innerCursors,
+      }
+    )
   const publicSearch =
     !search && phrase
       ? Promise.allSettled([
           request(
             endpoint('https://www.youtube.com/results', {
               search_query: phrase,
-              sp: 'EgIYAQ==',
+              sp: 'EgQQCRAM',
             }),
             signal,
           ).then((html) => parseYouTubeShorts(html)),
@@ -528,8 +663,8 @@ async function youtube(
   const allBuilds = mixBuilds(builds, search?.builds ?? [])
   return {
     builds: allBuilds,
-    unavailable: !apiSucceeded && errors.length === results.length,
-    cursors: search?.cursors,
+    unavailable: !apiSucceeded && !innerSucceeded && errors.length === results.length,
+    cursors: search?.cursors ?? innerCursors,
     note: allBuilds.length
       ? (search?.note ?? builds.length + ' YouTube Shorts loaded.')
       : errors.length

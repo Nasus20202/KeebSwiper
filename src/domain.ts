@@ -7,10 +7,12 @@ export type Media =
   | { type: 'video'; url: string; hls?: string }
   | { type: 'embed'; url: string; thumbnail?: string }
 
+export type DatabaseDetails = { id: string; title: string; label: string; url: string; fields: Record<string, unknown> }
+
 export interface Build {
   id: string
   name: string
-  source: SocialSource
+  source: SocialSource | 'Catalog'
   redditFeed?: string
   credit: string
   url: string
@@ -32,8 +34,11 @@ export interface Build {
   stabilizers?: string
   sound?: string
   media?: Media
+  duration?: string
+  views?: string
   board?: string
   databaseLinks?: { label: string; url: string }[]
+  databaseDetails?: DatabaseDetails[]
 }
 
 export interface Vote {
@@ -78,8 +83,12 @@ export function hasPlayableMedia(build: Pick<Build, 'media'>) {
   return build.media?.type === 'video' || build.media?.type === 'embed'
 }
 
-export function matches(build: Omit<Build, 'source'>, filters: Filters) {
-  if (filters.max < MAX_BUDGET && (build.price === undefined || build.price > filters.max)) return false
+export function withinBudget(price: number | undefined, max?: number) {
+  return max === undefined || (price !== undefined && price <= max)
+}
+
+export function matches(build: Omit<Build, 'source'>, filters: Filters, price = build.price) {
+  if (filters.max < MAX_BUDGET && !withinBudget(price, filters.max)) return false
   if (filters.soundOnly && !hasPlayableMedia(build)) return false
   return FILTER_GROUPS.every(([, field]) => {
     const traits = field === 'switchType' ? [build.switchType, ...(build.switchTypes ?? [])] : [build[field]]
@@ -88,6 +97,11 @@ export function matches(build: Omit<Build, 'source'>, filters: Filters) {
 }
 
 export const money = (price: number) => `$${price.toLocaleString('en-US')}`
+
+export function wholeDollarPrice(price: number | undefined) {
+  if (typeof price !== 'number' || !Number.isFinite(price) || price < 0 || price > 0xffffffff) return
+  return Math.round(price)
+}
 
 export function specs(build: Build) {
   return [

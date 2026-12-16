@@ -1,14 +1,17 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
-import { matches, type Build, type Filters, type Recommendation } from './domain'
+import { matches, wholeDollarPrice, type Build, type Filters, type Recommendation } from './domain'
 
 export type CatalogItem = Omit<Build, 'source'> & {
   kind: 'keyboard' | 'switch'
   aliases?: string[]
+  rawPrice?: number
 }
+
+export const catalogPrice = (item: CatalogItem) => item.rawPrice ?? item.price
 
 export function filterCatalog(items: CatalogItem[], filters: Filters) {
   const catalogFilters = { ...filters, soundOnly: false }
-  return items.filter((item) => matches(item, catalogFilters))
+  return items.filter((item) => matches(item, catalogFilters, catalogPrice(item)))
 }
 
 const keyboardb = 'https://keyboardb.com/keyboards'
@@ -63,7 +66,7 @@ function material(value: unknown) {
 
 function usd(value: unknown) {
   const parsed = typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN
-  return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : undefined
+  return parsed > 0 && wholeDollarPrice(parsed) !== undefined ? parsed : undefined
 }
 
 export function parseKeyboarDB(html: string): CatalogItem[] {
@@ -73,18 +76,24 @@ export function parseKeyboarDB(html: string): CatalogItem[] {
     const slug = spec(entry.id)
     const name = spec(entry.n)
     if (!name || !slug || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return []
+    const id = 'keyboardb:' + slug
+    const url = keyboardb + '/' + slug
+    const credit = 'KeyboarDB'
+    const rawPrice = usd(entry.p)
     return [
       {
-        id: 'keyboardb:' + slug,
+        id,
         kind: 'keyboard',
-        credit: 'KeyboarDB',
-        url: keyboardb + '/' + slug,
+        credit,
+        url,
+        databaseDetails: [{ id, title: name, label: credit, url, fields: entry }],
         name,
         board: name,
         layout: layout(entry.ls),
         caseMaterial: material(entry.cm),
         switchType: spec(entry.sw),
-        price: usd(entry.p),
+        rawPrice,
+        price: wholeDollarPrice(rawPrice),
       },
     ]
   })
@@ -99,11 +108,15 @@ export function parseKeyLabDB(payload: unknown, endpoint: 'keyboards' | 'switche
     const identifier = spec(entry.id)
     const name = spec(entry.name)
     if (!identifier || !name || !/^[a-z0-9-]+$/i.test(identifier)) return []
+    const id = 'keylabdb:' + endpoint + ':' + identifier
+    const url = keylabdb + '/en/' + endpoint
+    const credit = 'KeyLabDB'
     const common = {
-      id: 'keylabdb:' + endpoint + ':' + identifier,
-      credit: 'KeyLabDB',
-      url: keylabdb + '/en/' + endpoint,
+      id,
+      credit,
+      url,
       name,
+      databaseDetails: [{ id, title: name, label: credit, url, fields: entry }],
     }
     if (endpoint === 'switches') {
       return [
@@ -125,6 +138,7 @@ export function parseKeyLabDB(payload: unknown, endpoint: 'keyboards' | 'switche
     const prices = rows(entry.keyboard_vendors)
       .filter((vendor) => vendor.price_currency === 'USD')
       .flatMap((vendor) => usd(vendor.price_amount) ?? [])
+    const rawPrice = prices.length ? Math.min(...prices) : undefined
     return [
       {
         ...common,
@@ -139,7 +153,8 @@ export function parseKeyLabDB(payload: unknown, endpoint: 'keyboards' | 'switche
         switchType: spec(stock.switch_type),
         keycapMaterial: spec(entry.keycap_material),
         keycapProfile: spec(entry.keycap_profile),
-        price: prices.length ? Math.min(...prices) : undefined,
+        rawPrice,
+        price: wholeDollarPrice(rawPrice),
       },
     ]
   })
@@ -149,11 +164,15 @@ export function parseKeyLabDB(payload: unknown, endpoint: 'keyboards' | 'switche
 function cached(key: string, refresh: (last?: Cache) => Promise<Omit<Cache, 'expires'>>) {
   const existing = pending.get(key)
   if (existing) return existing
-  const storageKey = 'keebswiper.catalog.v1.' + key
+  const storageKey = 'keebswiper.catalog.v3.' + key
   let last: Cache | undefined
   try {
-    const stored = JSON.parse(localStorage.getItem(storageKey) || 'null')
-    if (Array.isArray(stored?.items)) last = stored
+    for (const version of [3, 2, 1]) {
+      const stored = JSON.parse(localStorage.getItem('keebswiper.catalog.v' + version + '.' + key) || 'null')
+      if (!Array.isArray(stored?.items)) continue
+      last = { ...stored, items: normalizeCachedPrices(stored.items), expires: version === 3 ? stored.expires : 0 }
+      break
+    }
   } catch {
     // Private storage can be unavailable.
   }
@@ -172,6 +191,13 @@ function cached(key: string, refresh: (last?: Cache) => Promise<Omit<Cache, 'exp
     .finally(() => pending.delete(key))
   pending.set(key, request)
   return request
+}
+
+function normalizeCachedPrices(items: CatalogItem[]) {
+  return items.map((item) => {
+    const price = wholeDollarPrice(item.price)
+    return price === item.price ? item : { ...item, rawPrice: item.rawPrice ?? usd(item.price), price }
+  })
 }
 
 export async function loadCatalog(): Promise<CatalogItem[]> {
@@ -286,6 +312,10 @@ export function catalogEnricher(items: CatalogItem[]) {
     }
     fill(board, boardFields)
     fill(part, switchFields)
+    const details = new Map((build.databaseDetails ?? []).map((entry) => [entry.id, entry]))
+    for (const record of [...board, ...part])
+      for (const entry of record.databaseDetails ?? []) details.set(entry.id, entry)
+    if (details.size) enriched.databaseDetails = [...details.values()]
     if (links.size) enriched.databaseLinks = [...links.values()]
     return enriched
   }

@@ -3,7 +3,8 @@ import { exit, onBackButtonPress } from '@tauri-apps/api/app'
 import { isTauri } from '@tauri-apps/api/core'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
-import { Heart, Keyboard, Layers2, SlidersHorizontal, Sparkles, UserRound } from 'lucide-react'
+import { BookOpen, Heart, Keyboard, Layers2, SlidersHorizontal, Sparkles, UserRound } from 'lucide-react'
+import { CatalogBrowser } from './CatalogBrowser'
 import { catalogEnricher, discoveryNames, filterCatalog, loadCatalog, type CatalogItem } from './catalog'
 import { Actions, Deck } from './Deck'
 import { matches, type Build, type Filters, type Profile, type Reaction } from './domain'
@@ -11,7 +12,7 @@ import { learn, loadEngine } from './engine/model'
 import type { Gesture } from './gestures'
 import { backDestination } from './navigation'
 import { Detail, FilterPanel, Likes, ProfilePanel, Suggestions } from './Panels'
-import { addVote, readProfile, undoVote, updateProfile, type ProfileChange } from './persistence'
+import { addVote, rateCatalogItem, readProfile, undoVote, updateProfile, type ProfileChange } from './persistence'
 import {
   fetchFeed,
   learnedQuery,
@@ -38,6 +39,7 @@ const tabs = [
   ['Filters', SlidersHorizontal],
   ['My likes', Heart],
   ['Suggestions', Sparkles],
+  ['Catalog', BookOpen],
   ['Profile', UserRound],
 ] as const
 type Tab = (typeof tabs)[number][0]
@@ -53,6 +55,7 @@ function App() {
   const [feed, setFeed] = useState<Feed>({ builds: [], notes: {} })
   const [searchFeed, setSearchFeed] = useState<Feed>({ builds: [], notes: {} })
   const [catalog, setCatalog] = useState<CatalogItem[]>([])
+  const [catalogLoading, setCatalogLoading] = useState(true)
   const [discovered, setDiscovered] = useState<Build[]>([])
   const [manualQuery, setManualQuery] = useState('')
   const [searchLoading, setSearchLoading] = useState(false)
@@ -64,6 +67,7 @@ function App() {
   const [modelError, setModelError] = useState(false)
   const [toast, setToast] = useState('')
   const main = useRef<HTMLElement>(null)
+  const catalogScroll = useRef(0)
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const currentProfile = useRef(profile)
   const pendingChanges = useRef<ProfileChange[]>([])
@@ -82,9 +86,14 @@ function App() {
   const sourceSettings = profile.sources
   useEffect(() => {
     let active = true
-    void loadCatalog().then((items) => {
-      if (active) setCatalog(items)
-    })
+    void loadCatalog()
+      .then((items) => {
+        if (active) setCatalog(items)
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setCatalogLoading(false)
+      })
     return () => {
       active = false
     }
@@ -194,7 +203,7 @@ function App() {
   useLayoutEffect(() => {
     const page = main.current
     if (!page) return
-    page.scrollTop = 0
+    page.scrollTop = tab === 'Catalog' && !detail ? catalogScroll.current : 0
     if (typeof document.startViewTransition === 'function' || reduceMotion()) return
     const animation = page.animate(
       [
@@ -235,6 +244,7 @@ function App() {
   }, [])
 
   const history = new Set(votes.map((vote) => vote.build.id))
+  const lastSwipe = votes.filter((vote) => vote.build.source !== 'Catalog').at(-1)
   const deck = available.filter((build) => !history.has(build.id))
   const savedCard = profile.deck.active && enrich(profile.deck.active)
   const canRestore =
@@ -323,6 +333,7 @@ function App() {
     setToast('')
     if (next === tab && !detail) return
     transitionPage(() => {
+      if (next !== tab) catalogScroll.current = 0
       setDetail(undefined)
       setConfirmReset(false)
       setTab(next)
@@ -330,7 +341,10 @@ function App() {
   }
 
   function showDetails(build?: Build) {
-    transitionPage(() => setDetail(build))
+    transitionPage(() => {
+      if (tab === 'Catalog' && build && !detail) catalogScroll.current = main.current?.scrollTop ?? 0
+      setDetail(build)
+    })
   }
 
   function vote(build: Build, reaction: Reaction) {
@@ -359,7 +373,7 @@ function App() {
   }
 
   function undo() {
-    const previous = votes.at(-1)
+    const previous = lastSwipe
     if (!previous) return
     const result = changeProfile((state) =>
       undoVote(state, previous.build, (build) => liveBuilds.find((item) => item.id === build.id) ?? enrich(build)),
@@ -399,8 +413,32 @@ function App() {
         </div>
       )}
       <main ref={main} className={isDeck ? 'deck-main' : undefined}>
+        {tab === 'Catalog' && (
+          <CatalogBrowser
+            items={catalog}
+            loading={catalogLoading}
+            hidden={!!detail}
+            open={showDetails}
+            native={isTauri()}
+          />
+        )}
         {detail ? (
-          <Detail build={enrich(detail)} back={() => showDetails()} autoSound={profile.autoSound} />
+          <Detail
+            build={detail.source === 'Catalog' ? detail : enrich(detail)}
+            back={() => showDetails()}
+            autoSound={profile.autoSound}
+            catalogRating={
+              detail.source === 'Catalog'
+                ? {
+                    reaction: votes.find((vote) => vote.build.id === detail.id)?.reaction,
+                    rate: (reaction) => {
+                      changeProfile((previous) => rateCatalogItem(previous, detail, reaction))
+                      announce(reaction === 'like' ? 'Added to My likes' : 'Super liked ★')
+                    },
+                  }
+                : undefined
+            }
+          />
         ) : tab === 'Swipe' ? (
           <Deck
             build={current}
@@ -408,7 +446,7 @@ function App() {
             progress={progress}
             autoSound={profile.autoSound}
             gesture={gesture}
-            rewind={votes.length ? undo : undefined}
+            rewind={lastSwipe ? undo : undefined}
             filters={() => select('Filters')}
             sources={() => select('Profile')}
             refresh={() => setRefresh((value) => value + 1)}
@@ -448,7 +486,7 @@ function App() {
               }))
             }
           />
-        ) : (
+        ) : tab === 'Profile' ? (
           <ProfilePanel
             votes={votes}
             model={model}
@@ -478,7 +516,7 @@ function App() {
               announce('Taste profile reset')
             }}
           />
-        )}
+        ) : null}
       </main>
       {detail && tab === 'Swipe' && (
         <div className="detail-actions">

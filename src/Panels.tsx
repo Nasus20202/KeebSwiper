@@ -10,8 +10,10 @@ import {
   SOURCES,
   specs,
   type Build,
+  type DatabaseDetails,
   type Filters,
   type Profile,
+  type Reaction,
   type Vote,
 } from './domain'
 import { ExternalLink } from './ExternalLink'
@@ -52,11 +54,55 @@ export function Empty({
   )
 }
 
-export function Detail({ build, back, autoSound }: { build: Build; back: () => void; autoSound: boolean }) {
+function DatabaseFields({ fields }: { fields: DatabaseDetails['fields'] }) {
+  return (
+    <dl className="parts">
+      {Object.entries(fields).map(([label, value]) => (
+        <div key={label}>
+          <dt>{label.replaceAll('_', ' ')}</dt>
+          <dd>
+            <DatabaseValue value={value} />
+          </dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+function DatabaseValue({ value }: { value: unknown }) {
+  if (Array.isArray(value))
+    return value.length ? (
+      <ol>
+        {value.map((item, index) => (
+          <li key={index}>
+            <DatabaseValue value={item} />
+          </li>
+        ))}
+      </ol>
+    ) : (
+      'None'
+    )
+  if (value && typeof value === 'object')
+    return Object.keys(value).length ? <DatabaseFields fields={value as DatabaseDetails['fields']} /> : 'None'
+  return value == null || value === '' ? 'Unknown' : String(value)
+}
+
+export function Detail({
+  build,
+  back,
+  autoSound,
+  catalogRating,
+}: {
+  build: Build
+  back: () => void
+  autoSound: boolean
+  catalogRating?: { reaction?: Reaction; rate: (reaction: Exclude<Reaction, 'reject'>) => void }
+}) {
   const [lookup, setLookup] = useState<{ build: Build; result: Awaited<ReturnType<typeof lookupBoard>> }>()
   useEffect(() => {
+    if (build.source === 'Catalog' && build.credit !== 'KeyboarDB') return
     let active = true
-    void lookupBoard(build).then((result) => {
+    void lookupBoard(build, true).then((result) => {
       if (active) setLookup({ build, result })
     })
     return () => {
@@ -64,20 +110,42 @@ export function Detail({ build, back, autoSound }: { build: Build; back: () => v
     }
   }, [build])
   const enrichment = lookup?.build === build ? lookup.result : undefined
+  const databaseDetails = [...(build.databaseDetails ?? []), ...(enrichment?.details ? [enrichment.details] : [])]
   return (
     <section className="detail">
       <button className="button secondary back" onClick={back}>
         ← Back
       </button>
-      <Media key={build.id} build={build} controls autoSound={autoSound} />
+      {build.source !== 'Catalog' && <Media key={build.id} build={build} controls autoSound={autoSound} />}
       <div className="panel">
         <div className="heading-row">
           <h1>{build.name}</h1>
           {build.price !== undefined && <span className="chip">~{money(build.price)}</span>}
         </div>
         <ExternalLink href={build.url}>{build.credit}</ExternalLink>
+        {(build.duration || build.views) && (
+          <p className="muted">{[build.duration, build.views].filter(Boolean).join(' · ')}</p>
+        )}
+        {catalogRating && (
+          <div className="button-row">
+            <button
+              className="button secondary"
+              aria-pressed={catalogRating.reaction === 'like'}
+              onClick={() => catalogRating.rate('like')}
+            >
+              Like
+            </button>
+            <button
+              className="button secondary"
+              aria-pressed={catalogRating.reaction === 'superLike'}
+              onClick={() => catalogRating.rate('superLike')}
+            >
+              Super like
+            </button>
+          </div>
+        )}
         {build.blurb && <p className="blurb">{build.blurb}</p>}
-        <h2 className="section-title">Build specs</h2>
+        <h2 className="section-title">{build.source === 'Catalog' ? 'Specifications' : 'Build specs'}</h2>
         <dl className="specs">
           {specs({ ...build, ...enrichment?.added }).map(([label, value]) => (
             <div key={label}>
@@ -96,6 +164,18 @@ export function Detail({ build, back, autoSound }: { build: Build; back: () => v
           ))}
         <h2 className="section-title">Sound profile</h2>
         <p className="muted">{build.sound || 'Unknown'}</p>
+        {!!databaseDetails.length && (
+          <section>
+            <h2 className="section-title">Database details</h2>
+            {databaseDetails.map(({ id, title, label, url, fields }) => (
+              <section className="filter-group" key={id}>
+                <h3>{title}</h3>
+                <ExternalLink href={url}>{label}</ExternalLink>
+                <DatabaseFields fields={fields} />
+              </section>
+            ))}
+          </section>
+        )}
       </div>
     </section>
   )
