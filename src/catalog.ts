@@ -157,7 +157,7 @@ export function parseKeyLabDB(payload: unknown, endpoint: 'keyboards' | 'switche
 function cached(key: string, refresh: (last?: Cache) => Promise<Omit<Cache, 'expires'>>) {
   const existing = pending.get(key)
   if (existing) return existing
-  const storageKey = 'keebswiper.catalog.v2.' + key
+  const storageKey = 'keebswiper.catalog.v3.' + key
   let last: Cache | undefined
   try {
     const stored = JSON.parse(localStorage.getItem(storageKey) || 'null')

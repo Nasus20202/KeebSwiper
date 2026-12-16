@@ -62,7 +62,7 @@ export function parseBoardPage(html: string, board: string): BoardSpecs | null {
   const values = new Map<string, string | undefined>()
   const pageFields = new Map<string, string | string[]>()
   for (const [, label, text] of html.matchAll(
-    /<tr\b[^>]*>\s*<th\b[^>]*>([\s\S]*?)<\/th>\s*<td\b[^>]*>([\s\S]*?)<\/td>/gi,
+    /<tr\b[^>]*>\s*<th\b[^>]*>((?:(?!<\/tr>)[\s\S])*?)<\/th>\s*<td\b[^>]*>((?:(?!<\/tr>)[\s\S])*?)<\/td>/gi,
   )) {
     const key = label.replace(/<[^>]*>/g, '').trim()
     const value = text
@@ -112,17 +112,18 @@ function readBoard(name: string, includeDetails: boolean) {
   const active = pending.get(name)
   if (active) return active
   const lookup = fetchBoard(name)
-    .then((entry) => {
-      if (!entry) return
+    .then((fresh) => {
+      if (!fresh?.specs && entry?.specs) return entry
+      if (!fresh) return
       try {
         const cache = readCache()
         delete cache[name]
-        cache[name] = entry
+        cache[name] = fresh
         localStorage.setItem(cacheKey, JSON.stringify(Object.fromEntries(Object.entries(cache).slice(-128))))
       } catch {
         // Lookup still works when storage is unavailable.
       }
-      return entry
+      return fresh
     })
     .finally(() => pending.delete(name))
   pending.set(name, lookup)
