@@ -11,6 +11,7 @@ export interface Build {
   id: string
   name: string
   source: SocialSource
+  redditFeed?: string
   credit: string
   url: string
   blurb?: string

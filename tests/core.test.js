@@ -148,6 +148,19 @@ describe('the deck', () => {
 })
 
 describe('configured sources', () => {
+  it('keeps posts and restored cards from an aggregate Reddit feed', () => {
+    for (const aggregate of ['all', 'popular']) {
+      const sources = defaultSources()
+      sources.Reddit.input = 'r/' + aggregate
+      const [card] = parseRedditPosts(listing([post('one')]), aggregate)
+      expect(card.url).toContain('/r/CustomKeyboards/')
+      expect(sourceIncludesBuild(sources, card)).toBe(true)
+      const restored = JSON.parse(JSON.stringify(card))
+      expect(sourceIncludesBuild(sources, restored)).toBe(true)
+      sources.Reddit.input = 'BudgetKeebs'
+      expect(sourceIncludesBuild(sources, restored)).toBe(false)
+    }
+  })
   it('does not keep a cached Reddit card after its subreddit is removed', () => {
     const sources = defaultSources()
     sources.Reddit.input = '/r/customkeyboards, BudgetKeebs'

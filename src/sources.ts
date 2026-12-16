@@ -26,7 +26,8 @@ export function sourceIncludesBuild(config: SourcesConfig, build: Build) {
   if (!config[build.source]?.enabled) return false
   if (build.source !== 'Reddit') return true
   const subreddit = build.url?.match(/^https:\/\/www\.reddit\.com\/r\/(\w+)\/comments\//i)?.[1].toLowerCase()
-  return Boolean(subreddit && subredditNames(config.Reddit.input).some(name => name.toLowerCase() === subreddit))
+  const feed = build.redditFeed?.toLowerCase()
+  return subredditNames(config.Reddit.input).some(name => [subreddit, feed].includes(name.toLowerCase()))
 }
 
 function providerUrl(raw: string | undefined, hosts: string[]) {
@@ -66,7 +67,7 @@ export function parseRedditPosts(response: unknown, subreddit: string): Build[] 
       : images.length > 1 ? { type: 'gallery', urls: images }
         : images[0] || image ? { type: 'image', url: images[0] || image! } : undefined
     return [{
-      id: 'reddit:' + post.id, source: 'Reddit', name: post.title,
+      id: 'reddit:' + post.id, source: 'Reddit', redditFeed: subreddit, name: post.title,
       credit: 'r/' + (post.subreddit || subreddit), url: 'https://www.reddit.com' + post.permalink,
       blurb: post.selftext?.slice(0, 1500), media,
       ...extractSpecs({ title: post.title, flair: post.link_flair_text, selftext: post.selftext }),
