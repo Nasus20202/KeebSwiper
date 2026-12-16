@@ -25,10 +25,11 @@ Install the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for
 
 ### Android
 
-The Android Studio project is checked in under `src-tauri/gen/android`. Install JDK 17, the Android SDK (Platform 37.0), and an Android NDK, then set `JAVA_HOME`, `ANDROID_HOME`, and `NDK_HOME` as described in the [Tauri Android setup](https://v2.tauri.app/start/prerequisites/#android).
+The Android Studio project is generated locally under `src-tauri/gen/android`; it is not checked in. Install JDK 17, the Android SDK (Platform 37.0), and an Android NDK, then set `JAVA_HOME`, `ANDROID_HOME`, and `NDK_HOME` as described in the [Tauri Android setup](https://v2.tauri.app/start/prerequisites/#android).
 
 ```sh
 rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+npm run tauri -- android init --ci --skip-targets-install
 npm run tauri -- android dev
 npm run tauri -- android build
 ```
@@ -76,4 +77,4 @@ npm run icons
 cargo check --locked -p keebswiper
 ```
 
-The Android project files are versioned; launcher icons are generated from `design/icon.svg` before Tauri CLI commands and in CI. See [Discovery](openspec/specs/discovery/spec.md) and [Taste profile](openspec/specs/taste-profile/spec.md) for the OpenSpec requirements.
+CI verifies that Tauri can generate the Android project from a clean checkout. Launcher icons are generated from `design/icon.svg` before Tauri CLI commands and desktop checks. See [Discovery](openspec/specs/discovery/spec.md) and [Taste profile](openspec/specs/taste-profile/spec.md) for the OpenSpec requirements.

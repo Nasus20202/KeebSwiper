@@ -3,8 +3,7 @@
 /target/
 /src-tauri/gen/schemas/
 /src-tauri/icons/
-/src-tauri/gen/android/app/src/main/res/mipmap-*/
-/src-tauri/gen/android/app/src/main/res/values/ic_launcher_background.xml
+/src-tauri/gen/android/
 /src/engine/generated/
 /.idea/
 /.gradle/

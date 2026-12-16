@@ -31,6 +31,10 @@ jobs:
       - run: cargo test --locked -p keeb-engine
       - run: npm test
       - run: npm run build
+      - name: Verify Android project generation
+        run: |
+          npm run tauri -- android init --ci --skip-targets-install
+          test -f src-tauri/gen/android/app/src/main/AndroidManifest.xml
       - run: npm run icons
       - run: cargo check --locked -p keebswiper
       - uses: actions/upload-artifact@v7
