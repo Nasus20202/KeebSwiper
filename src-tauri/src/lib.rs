@@ -41,28 +41,43 @@ fn keyboardb_page(url: &reqwest::Url, path: &[&str]) -> bool {
             || matches!(path, ["", "keyboards", name] if slug(name, 100) && name.split('-').all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit()))))
 }
 
+fn source_url(url: &reqwest::Url) -> bool {
+    url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && url.fragment().is_none()
+}
+
+fn subreddit(name: &str) -> bool {
+    (2..=21).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn public_reddit(url: &reqwest::Url) -> bool {
+    if !source_url(url) || !matches!(url.host_str(), Some("www.reddit.com" | "old.reddit.com")) {
+        return false;
+    }
+    let path: Vec<_> = url.path().split('/').collect();
+    matches!(path.as_slice(), ["", "r", name, "hot.json" | "search.json" | ".rss"] if subreddit(name))
+        || matches!(path.as_slice(), ["", "r", name, "hot" | "search", ".rss"] if subreddit(name))
+}
+
 #[tauri::command]
 async fn source_request(
     client: tauri::State<'_, reqwest::Client>,
     url: String,
     bearer: Option<String>,
-) -> Result<String, String> {
+    with_status: Option<bool>,
+) -> Result<serde_json::Value, String> {
     let url = reqwest::Url::parse(&url).map_err(|_| "Invalid source URL")?;
-    if url.scheme() != "https"
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.port().is_some()
-        || url.fragment().is_some()
-    {
+    if !source_url(&url) {
         return Err("Unsupported source URL".into());
     }
 
     let path: Vec<_> = url.path().split('/').collect();
     match (url.host_str(), path.as_slice(), bearer.is_some()) {
-        (Some("www.reddit.com"), ["", "r", name, "hot.json" | "search.json"], false)
-        | (Some("oauth.reddit.com"), ["", "r", name, "hot" | "search"], true)
-            if (2..=21).contains(&name.len())
-                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') => {}
+        (_, _, false) if public_reddit(&url) => {}
+        (Some("oauth.reddit.com"), ["", "r", name, "hot" | "search"], true) if subreddit(name) => {}
         (Some("www.youtube.com"), ["", "results"], false)
         | (Some("www.youtube.com"), ["", "feeds", "videos.xml"], false)
         | (Some("www.googleapis.com"), ["", "youtube", "v3", "search"], false) => {}
@@ -73,7 +88,17 @@ async fn source_request(
         _ => return Err("Unsupported source URL".into()),
     }
 
-    let mut request = client.get(url);
+    let mut request = client.get(url.clone());
+    if public_reddit(&url) || url.host_str() == Some("oauth.reddit.com") {
+        let accept = if url.path().ends_with("/.rss") {
+            "application/atom+xml, application/rss+xml;q=0.9, application/xml;q=0.8"
+        } else {
+            "application/json"
+        };
+        request = request
+            .header("Accept", accept)
+            .header("Accept-Language", "en");
+    }
     if let Some(token) = bearer {
         request = request.bearer_auth(token);
     }
@@ -81,7 +106,13 @@ async fn source_request(
         .send()
         .await
         .map_err(|_| "Could not connect to the source")?;
-    source_body(response).await
+    let status = response.status().as_u16();
+    let body = source_body(response).await?;
+    if with_status.unwrap_or(false) {
+        Ok(serde_json::json!({ "status": status, "body": body }))
+    } else {
+        Ok(serde_json::Value::String(body))
+    }
 }
 
 async fn source_body(mut response: reqwest::Response) -> Result<String, String> {
@@ -125,7 +156,17 @@ fn open_external(app: tauri::AppHandle, url: String) -> Result<(), String> {
 pub fn run() {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::none())
+        .cookie_store(true)
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() <= 2
+                && attempt.previous().iter().all(public_reddit)
+                && public_reddit(attempt.url())
+            {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
         .user_agent("KeebSwiper/0.1 (github.com/Nasus20202/KeebSwiper)");
     #[cfg(target_os = "android")]
     let client = {

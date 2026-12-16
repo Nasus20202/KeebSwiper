@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/">
+  <entry>
+    <title>Build gallery</title>
+    <link href="https://www.reddit.com/r/CustomKeyboards/comments/fixturegallery/" />
+    <content type="html">&lt;img src="https://i.redd.it/example-image.jpg"&gt;&lt;a href="https://preview.redd.it/example-second.jpg?width=640&amp;amp;format=pjpg"&gt;photo&lt;/a&gt;</content>
+  </entry>
+  <entry>
+    <title>Build sound video</title>
+    <link href="https://www.reddit.com/r/CustomKeyboards/comments/fixturevideo/" />
+    <content type="html">&lt;a href="https://v.redd.it/example/HLSPlaylist.m3u8"&gt;video&lt;/a&gt;</content>
+  </entry>
+  <entry>
+    <title>Video preview</title>
+    <link href="https://old.reddit.com/r/CustomKeyboards/comments/fixturepreview/" />
+    <content type="html">&lt;a href="https://v.redd.it/preview"&gt;video&lt;/a&gt;</content>
+    <media:thumbnail url="https://preview.redd.it/example-video.jpg" />
+  </entry>
+</feed>
